@@ -93,8 +93,23 @@ AUTOEXEC_MSDOS = src/msdos/AUTOEXEC.BAT
 coco/disk-post::
 	decb copy -t $(AUTOEXEC_COCO) $(R2R_DIR)/coco/$(PRODUCT).dsk,AUTOEXEC.BAS
 
+# The disk boots FreeDOS: the FujiNet ISA card's ROM boots slot 1 with no DOS
+# loaded. KERNEL.SYS goes on first (its boot sector wants it contiguous), the
+# boot code replaces mformat's after its BPB (bytes 0-2 and 62-509).
+FREEDOS_MSDOS = src/msdos/freedos
+CONFIG_SYS_MSDOS = src/msdos/CONFIG.SYS
+
 msdos/disk-post::
-	mcopy -t -i $(R2R_DIR)/msdos/$(PRODUCT).img $(AUTOEXEC_MSDOS) "::AUTOEXEC.BAT"
+	img=$(R2R_DIR)/msdos/$(PRODUCT).img; \
+	$(RM) $$img; \
+	dd if=/dev/zero of=$$img bs=1024 count=$(DISK_SIZE_KB); \
+	mformat -i $$img -f $(DISK_SIZE_KB) -v LOBBY; \
+	dd if=$(FREEDOS_MSDOS)/bootsect.bin of=$$img bs=1 count=3 conv=notrunc; \
+	dd if=$(FREEDOS_MSDOS)/bootsect.bin of=$$img bs=1 skip=62 seek=62 count=448 conv=notrunc; \
+	mcopy -i $$img $(FREEDOS_MSDOS)/KERNEL.SYS $(FREEDOS_MSDOS)/COMMAND.COM "::/"; \
+	mcopy -t -i $$img $(CONFIG_SYS_MSDOS) "::CONFIG.SYS"; \
+	mcopy -t -i $$img $(AUTOEXEC_MSDOS) "::AUTOEXEC.BAT"; \
+	mcopy -i $$img $(CACHE_PLATFORM)/disk/* "::/"
 
 atari/r2r-post::
 	cp $(R2R_DIR)/atari/$(PRODUCT).com $(R2R_DIR)/atari/$(PRODUCT).xex
