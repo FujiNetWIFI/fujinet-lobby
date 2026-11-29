@@ -1,449 +1,737 @@
-; lblist.asm -- bank 0: the cold start, the username, and the cursor.
+; lblist.asm -- lobby bank 0: the screen.
 ;
-; THIS BANK COMPOSES ALMOST NOTHING. The list, the title and the error line are
-; all bank 1's, because a record can only be rendered while it is in the reply
-; window and the window holds two records at a time. What is left here is the
-; cold start, the two rows only this bank can draw, and a cursor that moves by
-; storing two bytes.
+; The C client (clients/src/main.c) on twelve columns: a list of games with
+; how many are playing each, FIRE to see one game's tables, FIRE again to join
+; one, LEFT to go back. Pages of fourteen, crossed with the stick the way C's
+; change_selection() crosses them.
 ;
-; It is bank 0 by construction: the cold stub in the fixed tail is the only
-; code that can know a bank number before anything else has run.
+; THE LIST IS DRAWN FROM THE REPLY WINDOW. The fetch bank leaves the page
+; there, every record of it, and nothing in this bank sends a transaction --
+; so the window is still the page when the cursor moves, when the menu closes,
+; and when the keyboard is cancelled. A cursor step is two cell blits and no
+; round trip at all.
 ;
-; The two rows it owns are the name row and the hint row, and it owns them
-; because THE NAME CANNOT BE RECOMPOSED ANYWHERE ELSE. It lives in an appkey,
-; and the only moment the console can see it is while the appkey's reply is in
-; the window -- which is here, on the cold path, and nowhere else. Every other
-; bank clears a RANGE of rows rather than all of them, and leaves these two.
+;   row 0       GAME LOBBY | # QA MODE #
+;   row 1       the username            (path buffer 1)
+;   row 2       GAME  ONLINE | the game (path buffer 2)
+;   rows 3-16   '>' name ........ count
+;   row 17      what went wrong
+;   rows 18-20  the keys
 
         CPU     6502
         INCLUDE "vcs.inc"
 
-PAD3    EQU     $81             ; the display kernel's 3-cycle pad target
-SAVSP   EQU     $82
+FNLCHK  EQU     1
+FNLPATH EQU     1
 
         INCLUDE "fujinet.inc"
         INCLUDE "lbdefs.inc"
-        INCLUDE "../build/tail.inc"
+
+; Scratch, this bank's only.
+LPTRL   EQU     LBP0            ; the record being drawn or picked, in the
+LPTRH   EQU     LBP1            ;   reply window
+LIDX    EQU     LBP2            ; its index on the page
+LCNTW   EQU     LBP3            ; the width of its count
+LCCOL   EQU     LBP4            ; the column the count starts in
+LDECH   EQU     LBP5            ; TDEC's hundreds, and RECPTR's stride
+LDECU   EQU     LBP6            ; TDEC's units
+
+HELLOF  EQU     45              ; C's welcome: 45 frames
+HOLDF   EQU     180             ; a join error, unless FIRE goes sooner
 
         ORG     $1000
 
-START:  lda     LBENT
-        cmp     #ENCOLD
-        beq     COLD
-        jmp     WARM
+; The display kernel first, at the same address in every bank: its timing is
+; cycle-exact, and a branch that crosses a page costs a cycle.
+        jmp     START
+        INCLUDE "fujidisp.inc"
 
-; ---------------------------------------------------------------------------
-; COLD -- power-on, RESET, and the way back from a name change.
-;
-; Reached with LBENT already zero: the cold stub forces it, because THIS
-; CONSOLE DOES NOT CLEAR ITS RAM ON A RESET and the entry code would otherwise
-; still hold whatever the last screen set. A reset taken during a boot would
-; come back into the boot bank's warm path and poll a progress bar for a
-; transfer that is not running.
-COLD:   sei
-        cld
-        ldx     #$FF
-        txs
-        lda     #0
-CLRLP:  sta     $00,x           ; $00-$7F is the TIA, $80-$FF is RAM
-        dex
-        bne     CLRLP
-        sta     $00
-
-        lda     #2
+START:  lda     #2
         sta     VBLANK
+        lda     CFFLAG
+        and     #CFF_MENU
+        beq     ST1
+        lda     CFFLAG
+        and     #$FF-CFF_MENU
+        sta     CFFLAG
+        jmp     MNRES
 
-; The gate, again. The cold stub already armed it, but a RESET comes back
-; through here and arming twice is free where arming never is not.
-        jsr     FNARM
+ST1:    lda     CFSUB
+        cmp     #LE_HELLO
+        beq     STHELO
+        cmp     #LE_CTX
+        beq     STCTX
+        cmp     #LE_SHOW
+        beq     STSHOW
+        cmp     #LE_HOLD
+        beq     STHOLD
+
+; LE_COLD. With no cartridge answering there is nothing to draw with: the
+; text planes ARE the cartridge.
         jsr     FNCHK
-        beq     CHAVE
+        beq     STC1
+        lda     #LE_NOCART
+        sta     CFSUB
+        jmp     RUN
+STC1:   lda     #PR_NAME        ; the username first, as C's register_user()
+        sta     CFSUB
+        lda     #BANKPRP
+        jmp     CFGOTO          ; does not return
 
-; No cartridge answered. Say so in the one way that needs no text at all,
-; because composing text is exactly what is not working.
-        lda     #CRED
-        sta     COLUBK
-        lda     #0
-        sta     VBLANK
-CHALT:  jmp     CHALT
+STHELO: jsr     DRHELO
+        lda     #HELLOF
+        sta     CFTMR
+        jmp     RUN
 
-CHAVE:  jsr     FNCLS
+STCTX:  jmp     GOCTX
 
-; THE PATH BUFFERS SURVIVE A CONSOLE RESET TOO -- there is no reset line on
-; this connector -- so a cold start empties all four rather than trusting
-; them, and leaves buffer 0 selected, which is where every bank expects to
-; start. FP_SEL0..FP_SEL3 are contiguous by construction.
-        ldx     #FP_SEL3
-CPB1:   txa
-        sta     FNRSEL+FH_PATHO
-        lda     #FP_RST
-        sta     FNRSEL+FH_PATHO
-        dex
-        cpx     #FP_SEL0
-        bcs     CPB1
+STSHOW: jsr     DRAW
+        jmp     RUN
 
-        jsr     LHINT
-        jsr     NAMERD
-        beq     CGO
-; No usable name in the appkey. Every game in the family reads this same slot,
-; so it can perfectly well hold something that is not a name at all.
-        lda     #ENNAME
-        sta     LBENT
-        lda     #BANKNAM
-        jmp     LBGOTO
+STHOLD: jsr     DRHOLD
+        lda     #HOLDF
+        sta     CFTMR
 
-CGO:    lda     #0
-        sta     LBPAGE
-        sta     LBPAGES
-        sta     LBSTG
-CFETCH: lda     #ENFETCH
-        sta     LBENT
-        lda     #BANKFET
-        jmp     LBGOTO
-
-; ---------------------------------------------------------------------------
-; WARM -- the list is on the planes; run it.
-WARM:   lda     #2
-        sta     VBLANK
-        lda     LBENT
-        cmp     #ENSHOWN
-        beq     WRUN            ; nothing changed: leave the cursor alone
-        jsr     LSEL0
-WRUN:   lda     #ENSHOWN
-        sta     LBENT
-        lda     #0
-        sta     LBINP           ; a press aimed at the screen we have LEFT is
-        sta     LBKEY           ;   not a press aimed at this one
+RUN:    lda     #0
         sta     VBLANK
         jsr     DINIT
         jmp     DLOOP
 
 ; ---------------------------------------------------------------------------
-; APPVBL -- drain the input latch and act on it.
-;
-; DFRAME has already scanned and OR'd; this is the only bank besides the
-; keyboard that empties it. The value is copied into a cell of its own before
-; anything is dispatched, because every handler below the first test is
-; reached through calls that borrow the scratch.
-APPVBL: lda     LBINP
-        sta     LBKEY
-        lda     #0
-        sta     LBINP
-        lda     LBKEY
-        beq     AV9
+APPVBL: jsr     INREPT
+        sta     CFKEY
+        lda     CFSUB
+        cmp     #LE_SHOW
+        beq     AVLIST
+        cmp     #LE_HELLO
+        beq     AVHELO
+        cmp     #LE_HOLD
+        beq     AVHOLD
+AVX:    rts                     ; LE_NOCART: nothing to do
 
+AVHELO: dec     CFTMR
+        bne     AVX
+        jmp     GOCTX
+
+AVHOLD: lda     CFKEY
+        and     #IN_FIRE
+        bne     AVH1
+        dec     CFTMR
+        bne     AVX
+AVH1:   jmp     GOCTX
+
+AVLIST: lda     CFKEY
+        beq     AVX
         and     #IN_DOWN
         beq     AV1
         jmp     LDOWN
-AV1:    lda     LBKEY
+AV1:    lda     CFKEY
         and     #IN_UP
         beq     AV2
         jmp     LUP
-AV2:    lda     LBKEY
+AV2:    lda     CFKEY
         and     #IN_FIRE
         beq     AV3
         jmp     LFIRE
-AV3:    lda     LBKEY
-        and     #IN_SEL
-        beq     AV4
-        jmp     LNAME
-AV4:    lda     LBKEY
-        and     #IN_RST
-        beq     AV5
-        jmp     LFRESH
-AV5:    lda     LBKEY
-        and     #IN_RIGHT
-        beq     AV6
-        jmp     LNEXTP
-AV6:    lda     LBKEY
+AV3:    lda     CFKEY
         and     #IN_LEFT
-        beq     AV9
-        jmp     LPREVP
-AV9:    rts
+        beq     AV4
+        jmp     LLEFT
+AV4:    lda     CFKEY
+        and     #IN_SEL
+        beq     AV5
+        ldx     #MN_GAMES
+        lda     CFFLAG
+        and     #LBF_GAME
+        beq     AV4A
+        ldx     #MN_TABLES
+AV4A:   stx     CFSUB
+        lda     #BANKMNU
+        jmp     CFGOTO          ; does not return
+AV5:    lda     CFKEY           ; RESET is a switch on this console, and it
+        and     #IN_RST         ;   means what C's R means: fetch again
+        beq     AVX
+        jmp     GOFET
 
 ; ---------------------------------------------------------------------------
-; The cursor.
-;
-; THERE IS NO LIST IN MEMORY TO MOVE THROUGH. LBCLS is the only record of what
-; each row is, and it is enough: a room row is the one painted CLROOM, so
-; moving the selection is a scan of the colour table for the next one. The
-; room's INDEX comes along beside it, because that is what a boot has to ask
-; the server for and nothing else knows it.
-;
-; Four zero-page stores, no blit, no transaction and not one byte of any row's
-; text. The sibling ports spend a whole mechanism here -- with no inverse video
-; and no way to read the planes back as characters, a list marks its selection
-; with a '>' in column 0, and moving it means poking two cells through the
-; blit port and waiting on FN_B_BLITGEN between them.
-
-; LSEL0 -- put the cursor on the first room row.
-LSEL0:  lda     #0
-        sta     LBIDXS
-        sta     LBSTG           ; a new page: whatever was staged is not it
-        ldx     #RLIST0
-LS01:   cpx     #RLISTN+1
-        bcs     LS09            ; no rooms at all: no cursor
-        lda     LBCLS,x
-        cmp     #CLROOM
-        beq     LS02
-        inx
-        bne     LS01            ; always
-LS02:   stx     LBSEL
-        lda     #CLSEL
-        sta     LBCLS,x
-LS09:   rts
-
-LDOWN:  lda     LBCNT
-        beq     LD9
-        ldx     LBSEL
-LD1:    inx
-        cpx     #RLISTN+1
-        bcs     LD9             ; off the bottom: stay where we are
-        lda     LBCLS,x
-        cmp     #CLROOM
-        bne     LD1
-        inc     LBIDXS
-        jmp     LMOVE
-LD9:    rts
-
-LUP:    lda     LBCNT
-        beq     LU9
-        ldx     LBSEL
-LU1:    cpx     #RLIST0
-        beq     LU9             ; off the top
-        dex
-        lda     LBCLS,x
-        cmp     #CLROOM
-        bne     LU1
-        dec     LBIDXS
-        jmp     LMOVE
-LU9:    rts
-
-; LMOVE -- select row X, deselect whatever was selected.
-LMOVE:  ldy     LBSEL
-        lda     #CLROOM
-        sta     LBCLS,y
-        stx     LBSEL
-        lda     #CLSEL
-        sta     LBCLS,x
+; LDOWN, LUP -- C's change_selection(): past either end of a page is the next
+; or previous page, and past the end of the last one is page 0 again.
+LDOWN:  lda     CFSEL
+        sta     LIDX            ; the row to clear
+        clc
+        adc     #1
+        cmp     CFCNT
+        bcc     LMOVE
         lda     #0
-        sta     LBSTG           ; the staged room is no longer the one under
-        rts                     ;   the cursor
-
-; ---------------------------------------------------------------------------
-; The actions.
-; FIRE -- join the room under the cursor.
-;
-; Straight to the prep bank, which re-fetches the one record it needs. The
-; list was rendered two records at a time and the selected one was repainted
-; out of the reply window several reads ago, so there is nothing here to hand
-; over -- only LBPAGE and LBIDXS, which say where to ask for it again.
-LFIRE:  lda     LBCNT
-        beq     LF9             ; an empty page has nothing to boot
-        lda     #ENPREP
-        sta     LBENT
-        lda     #BANKPRP
-        jmp     LBGOTO
-LF9:    rts
-
-LNAME:  lda     #ENNAME
-        sta     LBENT
-        lda     #BANKNAM
-        jmp     LBGOTO
-
-; RESET is a SWITCH on this console. It restarts nothing, so what it means is
-; the client's to choose, and here it is what every sibling lobby makes it:
-; fetch the list again from the top. The count goes with it, because the
-; reason to refresh is that the list may have changed.
-LFRESH: lda     #0
-        sta     LBPAGE
-        sta     LBPAGES
-        jmp     CFETCH
-
-LNEXTP: lda     LBFULL
-        beq     LN9             ; the server did not fill the ask: this is the
-        inc     LBPAGE          ;   last page
-        jmp     CFETCH
-LN9:    rts
-
-LPREVP: lda     LBPAGE
-        beq     LP9
-        dec     LBPAGE
-        jmp     CFETCH
-LP9:    rts
-
-; ---------------------------------------------------------------------------
-; LHINT -- the hint row. Twelve columns, and this is what they are for.
-LHINT:  ldx     #(SHINT)&$FF
-        ldy     #(SHINT)>>8
-        jsr     FNSETP
-        lda     #RHINT
-        jsr     FNSTRA
-        ldx     #RHINT
-        lda     #CLCHROM
-        sta     LBCLS,x
-        rts
-
-; ---------------------------------------------------------------------------
-; The username, out of the appkey every FujiNet client in the family shares.
-;
-; Creator 1, app 1, key 0 -- the same slot the Intellivision, the ColecoVision
-; and the desktop clients all read, which is the point of it: a player types a
-; name once and every game knows it. That is also why it has to be VALIDATED
-; rather than trusted. Anything at all may be in there.
-;
-; The reply is a 2-byte little-endian length and then the bytes: an appkey read
-; carries its own length, unlike a network read.
-
-; NAMERD -- read, validate and draw. A = 0 if there is a usable name.
-; LBSTEP says WHICH of the four ways this can fail actually happened, because
-; from the outside they are one symptom -- the keyboard comes up -- and three
-; of them are not the user's fault.
-NAMERD: lda     #1
-        sta     LBSTEP
-        lda     #AKKEY
-        ldx     #AKMRD
-        jsr     AKOPEN
-        bne     NRBAD
-        lda     #2
-        sta     LBSTEP
-        jsr     AKREAD
-        bne     NRBAD
-        lda     #3
-        sta     LBSTEP
-        lda     FNRPLY+1
-        bne     NRBAD           ; a length over 255 is not a name
-        lda     FNRPLY+0
-        sta     LBERR           ; the length, for anyone asking why
-        cmp     #NAMEMIN
-        bcc     NRBAD
-        cmp     #NAMEMAX+1
-        bcs     NRBAD
-        sta     LBNLEN
-        lda     #4
-        sta     LBSTEP
-        ldx     #0
-NRV1:   lda     FNRPLY+2,x
-        jsr     NRUPR
-        cmp     #'0'
-        bcc     NRBAD
-        cmp     #'9'+1
-        bcc     NRV2
-        cmp     #'A'
-        bcc     NRBAD
-        cmp     #'Z'+1
-        bcs     NRBAD
-NRV2:   inx
-        cpx     LBNLEN
-        bne     NRV1
+        sta     CFSEL
+        lda     CFFULL
+        beq     LD1
+        inc     CFPAGE          ; a full page: there may be another
+        jmp     GOCTX
+LD1:    lda     CFPAGE
+        beq     LD2
+        lda     #0              ; the last page: back to the first
+        sta     CFPAGE
+        jmp     GOCTX
+LD2:    lda     CFCNT           ; one page: wrap to the top
+        beq     LDX
         lda     #0
-        sta     LBSTEP
-        jsr     NAMEROW         ; while the reply is still in the window
-        jsr     AKCLOSE
-        lda     #0
-        rts
-NRBAD:  jsr     AKCLOSE
-        lda     #$FF
-        rts
+LMOVE:  sta     CFSEL
+        lda     LIDX            ; A = the row to clear, X = the row to mark
+        clc
+        adc     #LROW0
+        pha
+        lda     CFSEL
+        clc
+        adc     #LROW0
+        tax
+        pla
+        jmp     UIGUT
+LDX:    rts
 
-; NRUPR -- fold a lowercase letter to upper. The slot is shared, and a client
-; that wrote "thom" is not wrong, it is just not this screen's alphabet.
-NRUPR:  cmp     #'a'
-        bcc     NRU9
-        cmp     #'z'+1
-        bcs     NRU9
+LUP:    lda     CFSEL
+        sta     LIDX
+        beq     LU1
         sec
-        sbc     #32
-NRU9:   rts
+        sbc     #1
+        jmp     LMOVE
+LU1:    lda     CFPAGE
+        beq     LU2
+        dec     CFPAGE          ; the previous page, at its top, as C
+        jmp     GOCTX
+LU2:    lda     CFFULL          ; page 0 of several: stay put
+        bne     LDX
+        lda     CFCNT           ; one page: wrap to the bottom
+        beq     LDX
+        sec
+        sbc     #1
+        jmp     LMOVE
 
-; NAMEROW -- "SEL=" and the name, straight out of the reply window.
-;
-; Four characters of label and eight of name is exactly twelve, which is the
-; whole reason the name sits ON the key that changes it rather than on a row
-; of its own: a legend and a value do not both fit on this screen, so they are
-; the same thing.
-NAMEROW: lda    #RNAME
+; ---------------------------------------------------------------------------
+; LFIRE -- C's select_item(): open the game, or fetch the table's urls.
+LFIRE:  lda     CFCNT
+        beq     LDX
+        lda     CFSEL
+        jsr     RECPTR
+        lda     CFFLAG
+        and     #LBF_GAME
+        bne     LFTBL
+
+        ldy     #GDTYPE         ; C's open_game(): a game_type of 0 is no game
+        lda     (LPTRL),y
+        beq     LDX
+        sta     LBGT
+        ; The name into buffer 2: the tables screen's heading, and the one
+        ; string that has to outlive every reply that comes after this one.
+        lda     #PBGAME
+        sta     FNRSEL+FH_PATHO
+        jsr     FNWRST
+        ldy     #GDNAME
+LF1:    lda     (LPTRL),y
+        beq     LF2
+        jsr     FNWCH
+        iny
+        cpy     #GDNAME+GDNAML-1
+        bcc     LF1
+LF2:    lda     CFPAGE
+        sta     LBGPG
+        lda     CFSEL
+        sta     LBGSL
+        lda     CFFLAG
+        ora     #LBF_GAME
+        sta     CFFLAG
+        lda     #0
+        sta     CFPAGE
+        sta     CFSEL
+        jmp     GOCTX
+
+LFTBL:  ldy     #TDID
+        lda     (LPTRL),y
+        sta     LBSID
+        lda     #2
+        sta     VBLANK
+        lda     #FT_INST
+        sta     CFSUB
+        lda     #BANKFET
+        jmp     CFGOTO          ; does not return
+
+; LLEFT -- C's ESC: back to the games. From the games there is nowhere to go
+; back to but CONFIG, and the only way there is the power switch -- this
+; connector has no reset line -- so say so.
+LLEFT:  lda     CFFLAG
+        and     #LBF_GAME
+        bne     CLOSEG
+        lda     #LSTAT
+        ldx     #(SPOWER)&$FF
+        ldy     #(SPOWER)>>8
+        jmp     ROWSTR
+
+; CLOSEG -- C's close_game(): the games page and game it left from.
+CLOSEG: lda     CFFLAG
+        and     #$FF-LBF_GAME
+        sta     CFFLAG
+        lda     LBGPG
+        sta     CFPAGE
+        lda     LBGSL
+        sta     CFSEL
+        ; fall into GOCTX
+
+; GOCTX -- C's refresh_list(true): the screen with no list on it, then fetch.
+GOCTX:  lda     #2
+        sta     VBLANK
+        lda     #0
+        sta     CFCNT
+        sta     LBLERR
+        lda     #LBLOAD
+        sta     LBLSTP
+        jsr     DRAW
+; GOFET -- C's refresh_list(false): fetch, leaving the list up meanwhile.
+GOFET:  lda     #2
+        sta     VBLANK
+        lda     #FT_LIST
+        sta     CFSUB
+        lda     #BANKFET
+        jmp     CFGOTO          ; does not return
+
+; ---------------------------------------------------------------------------
+; MNRES -- the menu answered. The window still holds the list: the menu sent
+; nothing.
+MNRES:  lda     CFSUB
+        cmp     #MI_REFR
+        bne     MR1
+        jsr     DRAW            ; put back what the menu covered
+        jmp     GOFET
+MR1:    cmp     #MI_QA
+        bne     MR2
+        lda     CFFLAG          ; C's Q: the other server, from its first page
+        eor     #LBF_QA
+        and     #$FF-LBF_GAME
+        sta     CFFLAG
+        lda     #0
+        sta     CFPAGE
+        sta     CFSEL
+        jmp     GOCTX
+MR2:    cmp     #MI_NAME
+        bne     MR3
+        jmp     GONAME
+MR3:    cmp     #MI_BACK
+        bne     MR4
+        jmp     CLOSEG
+MR4:    lda     #LE_SHOW        ; cancelled
+        sta     CFSUB
+        jsr     DRAW
+        jmp     RUN
+
+; GONAME -- C's change name: the keyboard, seeded with the name there is, and
+; the prep bank to write it.
+GONAME: lda     #PBNAME
+        sta     FNRSEL+FH_PATHO
+        lda     #FP_SEED        ; scratch <- the name
+        sta     FNRSEL+FH_PATHO
+        lda     #FP_SEL3
+        sta     FNRSEL+FH_PATHO
+        lda     LBNLEN          ; not FNPLNL, which lags a SEED
+        sta     CFELEN
+        lda     #ED_NAME
+        sta     CFEFLD
+        lda     #BANKPRP
+        sta     CFRET
+        lda     CFFLAG
+        ora     #CFF_EDIT
+        sta     CFFLAG
+        lda     #BANKEDT
+        jmp     CFGOTO          ; does not return
+
+; ---------------------------------------------------------------------------
+; DRAW -- every row, from the state and the reply window. No FNCLS: each row
+; is composed whole, so nothing a menu or the keyboard left can show through.
+DRAW:   lda     CFFLAG          ; the title
+        and     #LBF_QA
+        beq     DRW1
+        ldx     #(SQA)&$FF
+        ldy     #(SQA)>>8
+        bne     DRW2            ; always
+DRW1:   ldx     #(STITLE)&$FF
+        ldy     #(STITLE)>>8
+DRW2:   lda     #LTITLE
+        jsr     ROWSTR
+
+        lda     #LNAME          ; the username
+        ldx     #PBNAME
+        jsr     BLPATH
+
+        lda     CFFLAG          ; the heading: the game, inside one
+        and     #LBF_GAME
+        beq     DRW3
+        lda     #LHEAD
+        ldx     #PBGAME
+        jsr     BLPATH
+        jmp     DRW4
+DRW3:   lda     #LHEAD
+        ldx     #(SHEAD)&$FF
+        ldy     #(SHEAD)>>8
+        jsr     ROWSTR
+
+DRW4:   ldx     #0              ; the list rows
+DRL1:   stx     LIDX
+        cpx     CFCNT
+        bcs     DRL2
+        jsr     LROW
+        jmp     DRL3
+DRL2:   txa                     ; past the records: blank, or a message
+        clc
+        adc     #LROW0
         jsr     FNROWA
-        ldx     #(SSEL)&$FF
-        ldy     #(SSEL)>>8
-        jsr     FNSETP
-        jsr     FNSTRC
-        ldx     #0
-NM1:    lda     FNRPLY+2,x
-        jsr     NRUPR
+        jsr     DRMSG
+        jsr     FNENDR
+DRL3:   ldx     LIDX
+        inx
+        cpx     #LROWS
+        bcc     DRL1
+
+        lda     #LSTAT          ; the status row: why there is no list
+        jsr     FNROWA
+        lda     CFCNT
+        bne     DRS9
+        lda     LBLSTP
+        cmp     #LBLOAD
+        beq     DRS9
+        lda     LBLERR
+        beq     DRS9
+        lda     #'E'
+        sta     FNRSEL+FH_TCHR
+        lda     LBLSTP
+        jsr     FNHEX
+        lda     #' '
+        sta     FNRSEL+FH_TCHR
+        lda     LBLERR
+        jsr     FNHEX
+DRS9:   jsr     FNENDR
+
+        lda     #LHINT          ; FIRE, if there is anything to press it on
+        jsr     FNROWA
+        lda     CFCNT
+        beq     DRH1
+        ldx     #(SVIEW)&$FF
+        ldy     #(SVIEW)>>8
+        lda     CFFLAG
+        and     #LBF_GAME
+        beq     DRH0
+        ldx     #(SPLAY)&$FF
+        ldy     #(SPLAY)>>8
+DRH0:   stx     FNPTRL
+        sty     FNPTRH
+        jsr     PUTSTR
+DRH1:   jsr     FNENDR
+
+        lda     #LHINT+1
+        ldx     #(SMENU)&$FF
+        ldy     #(SMENU)>>8
+        jsr     ROWSTR
+
+        ldx     #(SRST)&$FF
+        ldy     #(SRST)>>8
+        lda     CFFLAG
+        and     #LBF_GAME
+        beq     DRH2
+        ldx     #(SBACK)&$FF
+        ldy     #(SBACK)>>8
+DRH2:   lda     #LHINT+2
+        jmp     ROWSTR
+
+; DRMSG -- what list row LIDX says when there is no record on it: why the
+; list is empty on its first two rows, as C prints it on its first, and QA
+; mode's notes under its shorter list.
+DRMSG:  lda     LIDX
+        cmp     #LQNOT1-LROW0
+        bcc     DRM1
+        lda     CFFLAG
+        and     #LBF_QA
+        beq     DRM9
+        ldx     #(SQA1)&$FF
+        ldy     #(SQA1)>>8
+        lda     LIDX
+        cmp     #LQNOT1-LROW0
+        beq     DRMP
+        ldx     #(SQA2)&$FF
+        ldy     #(SQA2)>>8
+        bne     DRMP            ; always
+DRM1:   cmp     #2              ; only the first two rows have anything to say
+        bcs     DRM9
+        lda     CFCNT
+        bne     DRM9
+        lda     LBLSTP
+        cmp     #LBLOAD
+        beq     DRM9            ; still loading: nothing yet
+        lda     LIDX            ; 0 or 1, then which message
+        ldx     LBLERR
+        beq     DRM2
+        ora     #4              ; could not query
+        bne     DRM3            ; always
+DRM2:   tax                     ; nothing listed: games or tables
+        lda     CFFLAG
+        and     #LBF_GAME
+        beq     DRM2A
+        txa
+        ora     #2
+        bne     DRM3            ; always
+DRM2A:  txa
+DRM3:   tax
+        ldy     SMSGH,x
+        lda     SMSGL,x
+        tax
+DRMP:   stx     FNPTRL
+        sty     FNPTRH
+        jmp     PUTSTR
+DRM9:   rts
+
+; LROW -- record LIDX on its row: the gutter, the name, the count.
+LROW:   lda     LIDX
+        clc
+        adc     #LROW0
+        jsr     FNROWA
+        lda     #' '
+        ldx     LIDX
+        cpx     CFSEL
+        bne     LR0
+        lda     #'>'
+LR0:    sta     FNRSEL+FH_TCHR
+        lda     LIDX
+        jsr     RECPTR
+
+        ; The count's width: players for a game, cur/max for a table.
+        lda     CFFLAG
+        and     #LBF_GAME
+        bne     LRT
+        ldy     #GDPLR
+        lda     (LPTRL),y
+        jsr     NDIG
+        jmp     LRW
+LRT:    ldy     #TDCUR
+        lda     (LPTRL),y
+        jsr     NDIG
+        sta     LCNTW
+        ldy     #TDMAX
+        lda     (LPTRL),y
+        jsr     NDIG
+        sec                     ; and the '/'
+        adc     LCNTW
+LRW:    sta     LCNTW
+        lda     #FNTCOL
+        sec
+        sbc     LCNTW
+        sta     LCCOL
+
+        ; The name, from column 1 up to a space before the count. Both
+        ; records put it at offset 1.
+        ldx     #1
+        ldy     #GDNAME
+LRN:    txa
+        clc
+        adc     #1
+        cmp     LCCOL
+        bcs     LRP
+        lda     (LPTRL),y
+        beq     LRP
+        sta     FNRSEL+FH_TCHR
+        iny
+        inx
+        bne     LRN             ; always
+LRP:    cpx     LCCOL
+        bcs     LRC
+        lda     #' '
         sta     FNRSEL+FH_TCHR
         inx
-        cpx     LBNLEN
-        bne     NM1
-        jsr     FNENDR
-        ldx     #RNAME
-        lda     #CLCHROM
-        sta     LBCLS,x
+        bne     LRP             ; always
+
+LRC:    lda     CFFLAG
+        and     #LBF_GAME
+        bne     LRCT
+        ldy     #GDPLR
+        lda     (LPTRL),y
+        jsr     TDEC
+        jmp     FNENDR
+LRCT:   ldy     #TDCUR
+        lda     (LPTRL),y
+        jsr     TDEC
+        lda     #'/'
+        sta     FNRSEL+FH_TCHR
+        ldy     #TDMAX
+        lda     (LPTRL),y
+        jsr     TDEC
+        jmp     FNENDR
+
+; RECPTR -- LPTRL/H = record A of the page in the reply window. Fourteen
+; tables reach offset 504, past what an index register can, so it is a
+; pointer and the loads are (zp),y -- an indirect LOAD is fine; only an
+; indirect store is banned.
+RECPTR: tax
+        lda     #(FNRPLY)&$FF
+        sta     LPTRL
+        lda     #(FNRPLY)>>8
+        sta     LPTRH
+        ldy     #GREC
+        lda     CFFLAG
+        and     #LBF_GAME
+        beq     RP1
+        ldy     #TREC
+RP1:    sty     LDECH
+        cpx     #0
+        beq     RP9
+RP2:    lda     LPTRL
+        clc
+        adc     LDECH
+        sta     LPTRL
+        bcc     RP3
+        inc     LPTRH
+RP3:    dex
+        bne     RP2
+RP9:    rts
+
+; NDIG -- how many digits A takes in decimal.
+NDIG:   cmp     #10
+        bcc     ND1
+        cmp     #100
+        bcc     ND2
+        lda     #3
+        rts
+ND2:    lda     #2
+        rts
+ND1:    lda     #1
+        rts
+
+; TDEC -- A as decimal, no leading zeros, into the row being composed.
+TDEC:   ldx     #0
+TD1:    cmp     #100
+        bcc     TD2
+        sbc     #100            ; carry is set: exactly 100
+        inx
+        bne     TD1
+TD2:    stx     LDECH
+        ldx     #0
+TD3:    cmp     #10
+        bcc     TD4
+        sbc     #10
+        inx
+        bne     TD3
+TD4:    sta     LDECU
+        lda     LDECH
+        beq     TD5
+        ora     #'0'
+        sta     FNRSEL+FH_TCHR
+        txa                     ; a hundreds digit went out: so does the tens
+        ora     #'0'
+        sta     FNRSEL+FH_TCHR
+        jmp     TD6
+TD5:    txa
+        beq     TD6
+        ora     #'0'
+        sta     FNRSEL+FH_TCHR
+TD6:    lda     LDECU
+        ora     #'0'
+        sta     FNRSEL+FH_TCHR
         rts
 
 ; ---------------------------------------------------------------------------
-; AKOPEN -- open appkey (AKCREAT, AKAPP) key A, mode X.
-;
-; THE PAYLOAD IS SIX BYTES AND THE SIXTH IS RESERVED. Sending five leaves the
-; firmware's transaction_get() blocked waiting for a byte that never arrives,
-; which reads back as a timeout rather than as a protocol error -- so the
-; symptom points at the network and not at this.
-AKOPEN: sta     LBIDX
-        stx     LBTMP
-        lda     #FNDEVF
-        sta     FNDEV
-        lda     #FCAKOPN
-        sta     FNCMD
-        lda     #0
-        sta     FNNPR
-        jsr     FNBEG
-        lda     #AKCREAT
-        sta     FNTX
-        lda     #0
-        sta     FNTX            ; creator, high
-        lda     #AKAPP
-        sta     FNTX
-        lda     LBIDX
-        sta     FNTX
-        lda     LBTMP
-        sta     FNTX
-        lda     #0
-        sta     FNTX            ; the reserved byte -- see above
-        jmp     AKGO
+; DRHELO -- C's "Welcome, NAME." before the first list.
+DRHELO: jsr     FNCLS
+        lda     #LTITLE
+        ldx     #(STITLE)&$FF
+        ldy     #(STITLE)>>8
+        jsr     ROWSTR
+        lda     #LHELLO
+        ldx     #(SHELLO)&$FF
+        ldy     #(SHELLO)>>8
+        jsr     ROWSTR
+        lda     #LHELLO+1
+        ldx     #PBNAME
+        jmp     BLPATH
 
-AKREAD: lda     #FNDEVF
-        sta     FNDEV
-        lda     #FCAKRD
-        sta     FNCMD
-        lda     #0
-        sta     FNNPR
-        jsr     FNBEG
-        jmp     AKGO
-
-AKCLOSE: lda    #FNDEVF
-        sta     FNDEV
-        lda     #FCAKCLS
-        sta     FNCMD
-        lda     #0
-        sta     FNNPR
-        jsr     FNBEG
-        jsr     AKGO
-        lda     #0              ; a close that failed is not worth a screen
-        rts
-
-; AKGO -- launch and check. The tail's FNGO, not net.inc's display-paced twin:
-; this bank has no transport in it and the cold start has no picture to keep.
-AKGO:   jsr     FNGO
-        cmp     #FNEOK
-        bne     AKG9
-        jsr     FNACK
-AKG9:   rts
+; DRHOLD -- a join that failed, on the status row, with its error code. The
+; rest of the screen is the list it was picked from.
+DRHOLD: jsr     SNDERR
+        lda     #LSTAT
+        jsr     FNROWA
+        ldx     CFN
+        lda     SHOLDL,x
+        sta     FNPTRL
+        lda     SHOLDH,x
+        sta     FNPTRH
+        jsr     PUTSTR
+        lda     CFERR
+        beq     DRHD9
+        lda     #' '
+        sta     FNRSEL+FH_TCHR
+        lda     CFERR
+        jsr     FNHEX
+DRHD9:  jmp     FNENDR
 
 ; ---------------------------------------------------------------------------
-        INCLUDE "lblib.inc"
-        INCLUDE "lbdisp.inc"
+; ROWSTR -- the string at X (low) / Y (high) on row A.
+ROWSTR: stx     FNPTRL
+        sty     FNPTRH
+        jmp     FNRSTR
 
-SSEL:   DB      "SEL=",0
-SHINT:  DB      "RST=REFRESH",0
+; PUTSTR -- append the string at FNPTRL/H to the row being composed.
+PUTSTR: ldy     #0
+PUTS1:  lda     (FNPTRL),y
+        beq     PUTS2
+        sta     FNRSEL+FH_TCHR
+        iny
+        cpy     #FNTCOL
+        bne     PUTS1
+PUTS2:  rts
+
+; BLPATH -- path buffer X (an FP_SEL op) on row A, rendered by the cartridge:
+; the only way to show a string that lives behind a write-only page.
+BLPATH: stx     FNRSEL+FH_PATHO
+        sta     FNRSEL+FH_BLTDL
+        lda     #0
+        sta     FNRSEL+FH_BLTSL
+        sta     FNRSEL+FH_BLTSH
+        sta     FNRSEL+FH_BLTDH
+        lda     #FNTCOL
+        sta     FNRSEL+FH_BLTCN
+        lda     #FB_PATH
+        jmp     FNBGO
+
+STITLE: DB      "GAME LOBBY",0
+SQA:    DB      "# QA MODE #",0
+SHEAD:  DB      "GAME  ONLINE",0
+SVIEW:  DB      "FIRE=VIEW",0
+SPLAY:  DB      "FIRE=PLAY",0
+SMENU:  DB      "SEL=MENU",0
+SRST:   DB      "RST=REFRESH",0
+SBACK:  DB      "LEFT=BACK",0
+SPOWER: DB      "POWER=CONFIG",0
+SQA1:   DB      "FOR TESTING",0
+SQA2:   DB      "NEW GAMES",0
+SHELLO: DB      "WELCOME,",0
+
+; Why the list is empty, by (could not query) * 4 + (tables) * 2 + row.
+SMSGL:  DB      (SNG1)&$FF,(SNG2)&$FF,(SNT1)&$FF,(SNT2)&$FF
+        DB      (SCQ1)&$FF,(SCQ2)&$FF
+SMSGH:  DB      (SNG1)>>8,(SNG2)>>8,(SNT1)>>8,(SNT2)>>8
+        DB      (SCQ1)>>8,(SCQ2)>>8
+SNG1:   DB      "NO GAMES ARE",0
+SNG2:   DB      "ONLINE.",0
+SNT1:   DB      "NO TABLES",0
+SNT2:   DB      "AVAILABLE.",0
+SCQ1:   DB      "COULD NOT",0
+SCQ2:   DB      "QUERY LOBBY",0
+
+; What a failed join says, by HM_*.
+SHOLDL: DB      (SHSRV)&$FF,(SHCLI)&$FF,(SHHST)&$FF,(SHMNT)&$FF
+SHOLDH: DB      (SHSRV)>>8,(SHCLI)>>8,(SHHST)>>8,(SHMNT)>>8
+SHSRV:  DB      "NO SERVER",0
+SHCLI:  DB      "BAD CLIENT",0
+SHHST:  DB      "HOST ERR",0
+SHMNT:  DB      "MOUNT ERR",0
+
+; Row colours: the status row is where errors go.
+        LBRCOLS COLERR
+
+        INCLUDE "ui.inc"
+        INCLUDE "fujilib.inc"
 
         END

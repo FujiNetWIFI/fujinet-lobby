@@ -1,21 +1,12 @@
 ; fujinet.inc -- equates for the FujiNet cartridge mailbox.
 ;
-; Hand-mirrored from fujinet-firmware/pico/atari-2600/firmware/include/
-; fuji_mailbox.h. tools/checkdefs.py in that tree compares this file against
-; that header on every build, so the copy cannot drift -- and drift here is
-; invisible: the spec once put the control page at $1D00 while a client's .inc
-; said $1C00, and the client came up, drew a screen, and simply never armed
-; the mailbox.
+; Hand-mirrored from firmware/include/fuji_mailbox.h; keep the two in step.
 ;
-; This is the 5 Card Stud port's file with the card bed removed and the FUJI
-; device's host and boot commands added back, because unlike a game the lobby
-; DOES mount and boot: picking a room claims a host slot, writes an appkey and
-; swaps the ROM out from under itself.
-;
-; EQUATES ONLY. This file is included BEFORE the ORG; the code half is
-; lblib.inc and goes inside it. Including the code half early instead
-; assembles the whole transport at $0000 and every JSR to it becomes
-; `20 00 00` -- which assembles cleanly and fails at run time.
+; Split from fujilib.inc because that file contains CODE, and code has to be
+; assembled inside the ORG'd program. The equates have to come first, so they
+; live here. (Including the code half early instead assembles the whole
+; transport at address $0000 and every JSR to it becomes `20 00 00` -- which
+; assembles cleanly and fails at run time.)
 
 ; ---------------- cart -> console, painted ----------------
 FNTEXT  EQU     $1800           ; six 128-byte text planes
@@ -27,7 +18,7 @@ FNRCMD  EQU     $1F03           ; $06 ACK / $15 NAK
 FNRXLO  EQU     $1F04           ; reply length, little-endian
 FNRXHI  EQU     $1F05
 FNBST   EQU     $1F06           ; boot state
-FNBPC   EQU     $1F07           ; boot progress, 0-100
+FNBPC   EQU     $1F07           ; boot percent
 FNBER   EQU     $1F08           ; boot error
 FNMAG0  EQU     $1F09           ; 'F'
 FNMAG1  EQU     $1F0A           ; 'N'
@@ -38,101 +29,140 @@ FNBBNK  EQU     $1F0E           ; the live bank
 FNBFLG  EQU     $1F0F           ; bit0 armed, bit1 claim honoured
 FNPLNL  EQU     $1F17           ; path buffer length, little-endian
 FNPLNH  EQU     $1F18
+FNBLTG  EQU     $1F19           ; bumped once a blit has landed
 
 ; ---------------- console -> cart, write-only ----------------
 ; NEVER READ THESE PAGES. The cart does not drive them -- not driving them is
 ; exactly what lets it sample the data bus -- so a read returns the floating
-; bus and, worse, is decoded as an access. Only STA/STX/STY may target them:
-; no INC/DEC/shift/rotate (three bus cycles at one address, and the "last
-; value before the address changed" sampling has no defined answer in that
-; burst) and no indirect store anywhere (it performs a read at the address it
-; writes). tools/checkrom.py fails the build on all of these.
+; bus, and worse, is decoded as an access.
 FNRSEL  EQU     $1D00           ; + n (n < $80): arm register n
 FNCMT   EQU     $1DFF           ; commit the armed register with this data
 FNTX    EQU     $1E00           ; a write anywhere in the page appends
 
-; Registers.
+; Registers, unchanged from the sibling ports so fujimail.c compiles verbatim.
 FR_DEV  EQU     $00
 FR_CMD  EQU     $01
 FR_NPAR EQU     $02
 FR_DRST EQU     $05             ; any value: rewind the TX write pointer
 FR_RXSL EQU     $06
 FR_SEQ  EQU     $10             ; nonzero and != ACKSEQ: launch
-FR_BLCK EQU     $11             ; arm the ROM swap
+FR_BLCK EQU     $11             ; FNBLKM: arm the ROM swap
 
 ; One-shot operations, in the bit7-set half of the control page.
 FH_BANK EQU     $80
-FH_TROW EQU     $F0             ; data = row: begin composing it
-FH_TCHR EQU     $F1             ; data = char: append (saturates at 12)
-FH_TEND EQU     $F2             ; data = attribute (0): render the row
-FH_PATHC EQU    $F3             ; data = char: append to the path buffer
-FH_PATHO EQU    $F4             ; data = FP_*: act on the path buffer
+FH_TROW EQU     $F0
+FH_TCHR EQU     $F1
+FH_TEND EQU     $F2
+FH_PATHC EQU    $F3             ; append A to the cartridge path buffer
+FH_PATHO EQU    $F4             ; act on it: FP_* below
+FP_RST  EQU     0
+FP_POP  EQU     1               ; drop a whole component: this is ".."
+FP_TX   EQU     2
+FP_TXRAW EQU    3
+FP_POPCH EQU    4               ; drop ONE character: this is backspace
+FP_SEL0 EQU     5               ; working directory   (SSID, during WiFi setup)
+FP_SEL1 EQU     6               ; directory filter    (pass, during WiFi setup)
+FP_SEL2 EQU     7               ; a pending copy's source path
+FP_SEL3 EQU     8               ; the edit scratch
+FP_CMIT EQU     9               ; selected <- scratch: accept an edit
+FP_SEED EQU     10              ; scratch <- selected: begin editing it
+FPSCRAT EQU     3               ; the scratch buffer's index
 FH_ARM1 EQU     $FC
 FH_ARM2 EQU     $FD
 FH_SWAP EQU     $FE
 
+; The blit port. Six stores move a screenful the console has neither the RAM
+; nor the raster time to move itself. FB_PATH is the one this client needs:
+; the cartridge renders the active path buffer into a text row, which is the
+; ONLY way to see a string that lives on the other side of a write-only page.
+FH_BLTSL EQU    $F5
+FH_BLTSH EQU    $F6
+FH_BLTDL EQU    $F7
+FH_BLTDH EQU    $F8
+FH_BLTCN EQU    $F9
+FH_BLTGO EQU    $FA
+FB_RAW  EQU     0
+FB_TEXT EQU     1
+FB_PATH EQU     7
+FB_TCELL EQU    8               ; one character into one cell: how a list
+                                ;   moves its cursor with no round trip
+
 FNAM1   EQU     $B5             ; the arming pair
 FNAM2   EQU     $4A
-FNBLKM  EQU     $B5             ; the bootlock magic
+FNBLKM  EQU     $B5             ; bootlock
 
 FNTCOL  EQU     12              ; text columns
 FNTROW  EQU     21              ; text rows
-FNTCLH  EQU     6               ; scanlines per cell: 5 of ink, 1 of leading
 
-; Path buffer ops. FOUR buffers, and they SURVIVE A CONSOLE RESET -- there is
-; no reset line on this connector -- so a cold start must empty all four and
-; leave a known one selected.
-FP_RST  EQU     0
-FP_POP  EQU     1
-FP_TX   EQU     2               ; emit, NUL-padded to exactly 256
-FP_TXRAW EQU    3               ; emit exactly what is in it
-FP_POPCH EQU    4               ; the text editor's backspace
-FP_SEL0 EQU     5
-FP_SEL1 EQU     6
-FP_SEL2 EQU     7
-FP_SEL3 EQU     8
-FP_COMMIT EQU   9
-FP_SEED EQU     10
-
-; $1F20-$1FFB is the client's fixed tail: the cold stub and the bank
-; trampoline, which must be at the same address seen from every bank.
+; $1F20-$1FFB is the client's fixed tail: the cold stub, the bank trampolines,
+; and anything else that must be at the same address from every bank.
 FNTAIL  EQU     $1F20
 
-; ---------------- the blit port ----------------
-; Six stores move a screenful of bytes the console has neither the RAM nor the
-; raster time to move itself.
-FH_BSL  EQU     $F5             ; source offset into the reply, low
-FH_BSH  EQU     $F6             ; ...high
-FH_BDL  EQU     $F7             ; destination, low (a text ROW for TEXT/PATH)
-FH_BDH  EQU     $F8             ; ...high
-FH_BCNT EQU     $F9             ; count
-FH_BGO  EQU     $FA             ; data = the transform; fire
-FB_RAW  EQU     0
-FB_TEXT EQU     1               ; cnt ASCII bytes of the reply -> text row dst
-FB_PATH EQU     7               ; cnt chars of the path buffer -> text row dst
-FB_TCELL EQU    8               ; ONE character (low byte of src) into ONE
-                                ;   cell, dst = row * FNTCOL + col
+; Devices and commands, from include/fujiCommandID.h and fujiDeviceID.h.
+FNDEVF  EQU     $70             ; the FUJI device
+FNDEVN  EQU     $71             ; N1:
+FNCMHST EQU     $F9             ; MOUNT_HOST
+FNCMIMG EQU     $F8             ; MOUNT_IMAGE
+FNCSDFP EQU     $E2             ; SET_DEVICE_FULLPATH
+FNCRHST EQU     $F4             ; READ_HOST_SLOTS
+FNCWHST EQU     $F3             ; WRITE_HOST_SLOTS -- all eight, always
+FNCAKOP EQU     $DC             ; OPEN_APPKEY
+FNCAKCL EQU     $DB             ; CLOSE_APPKEY
+FNCAKRD EQU     $DD             ; READ_APPKEY
+FNCAKWR EQU     $DE             ; WRITE_APPKEY
 
-; ---------------- error codes ----------------
+; The N: device's commands, and how the lobby opens a URL.
+NCOPEN  EQU     $4F             ; 'O'
+NCCLOSE EQU     $43             ; 'C'
+NCREAD  EQU     $52             ; 'R'
+NCSTAT  EQU     $53             ; 'S'
+NMHTTPG EQU     $0C             ; open mode: HTTP GET
+NTRNONE EQU     0               ; translation: none
+
+; The NET_STATUS reply: four bytes.
+NSAVLO  EQU     0               ; bytes waiting, low
+NSAVHI  EQU     1               ; ...high
+NSCONN  EQU     2               ; connected flag
+NSDEVST EQU     3               ; nDevStatus_t; 1 = SUCCESS, anything else is
+                                ;   the HTTP request failing -- a 404 included
+
+; Appkeys: creator 1, app 1. Key 0 is the username every FujiNet game shares;
+; the lobby writes the joined table's server url under the GAME'S appkey, which
+; is how the game it boots learns where to connect.
+AKCREAT EQU     1
+AKAPP   EQU     1
+AKKEY   EQU     0
+AKMRD   EQU     0
+AKMWR   EQU     1
+
+FMREAD  EQU     1               ; disk access mode: read
+
+; FN_R_BOOT_STATE values.
+FNBIDL  EQU     0
+FNBXFR  EQU     1
+FNBRDY  EQU     2
+FNBFAIL EQU     $80
+
 FNEOK   EQU     0
 FNEWAIT EQU     $FF             ; the cart never answered at all
 FNENAK  EQU     $EE             ; the server said NAK
-FNEBADL EQU     $FC             ; the reply is shorter than its header implies
-FNENOC  EQU     $FD             ; no cartridge answered -- deliberately not 1,
-                                ;   which is FN_ERR_NOLINK
+FNENOC  EQU     $FD             ; no cartridge answered at all -- deliberately
+                                ;   not 1, which is FN_ERR_NOLINK
 
-; ---------------- zero page, the transport's ----------------
+; ---------------- zero page ----------------
 FNSEQ   EQU     $80             ; the sequence we are waiting for
 FNCNT   EQU     $83             ; timeout quanta remaining
 FNDEV   EQU     $86             ; transaction setup, read by FNBEG
 FNCMD   EQU     $87
 FNNPR   EQU     $88
-FNTMO   EQU     $89             ; timeout in ~0.6s quanta
+FNTMO   EQU     $89             ; timeout in ~0.8s quanta
 FNPTRL  EQU     $8A
 FNPTRH  EQU     $8B
-FNPCNT  EQU     $8C             ; bytes written into the current path payload
-INCUR   EQU     $A8             ; input, both halves
+FNPCNT  EQU     $8E             ; bytes written into the current path payload
+INCUR   EQU     $A8             ; input, above the swap stub's landing ground
 INPREV  EQU     $A9
+INRPT   EQU     $84             ; auto-repeat countdown; see INREPT
+
 
 ; ---------------- input ----------------
 ; Joystick 0 in SWCHA bits 7-4 and the console switches in SWCHB, all active
@@ -145,51 +175,3 @@ IN_FIRE EQU     $10
 IN_SEL  EQU     $20
 IN_RST  EQU     $40
 INDIRS  EQU     IN_UP|IN_DOWN|IN_LEFT|IN_RIGHT
-
-; ---------------- N: device ----------------
-NETDEV  EQU     $71             ; N1:
-NCOPEN  EQU     $4F             ; 'O'
-NCCLOSE EQU     $43             ; 'C'
-NCREAD  EQU     $52             ; 'R'
-NCSTAT  EQU     $53             ; 'S'
-NMHTTPG EQU     $0C             ; open mode: HTTP GET
-NTRNONE EQU     0               ; translation: none
-
-; NET_STATUS reply: 4 bytes in slice 0.
-NSAVLO  EQU     0               ; bytes waiting, low
-NSAVHI  EQU     1               ; ...high
-NSCONN  EQU     2               ; connected flag
-NSDEVST EQU     3               ; nDevStatus_t; 1 = SUCCESS
-
-; ---------------- FUJI device ----------------
-FNDEVF  EQU     $70
-FCAKOPN EQU     $DC
-FCAKCLS EQU     $DB
-FCAKRD  EQU     $DD
-FCAKWR  EQU     $DE
-FCMHST  EQU     $F9             ; MOUNT_HOST
-FCMIMG  EQU     $F8             ; MOUNT_IMAGE
-FCSDFP  EQU     $E2             ; SET_DEVICE_FULLPATH
-FCRHST  EQU     $F4             ; READ_HOST_SLOTS
-FCWHST  EQU     $F3             ; WRITE_HOST_SLOTS -- all eight, always
-
-HOSTSLN EQU     32              ; MAX_HOSTNAME_LEN: the stride in the reply
-NHOSTS  EQU     8               ; MAX_HOST_SLOTS
-DEVSLOT EQU     0               ; this console has one thing to mount into
-FMREAD  EQU     1               ; disk access mode: read
-
-; FN_R_BOOT_STATE values.
-FNBIDL  EQU     0
-FNBXFR  EQU     1
-FNBRDY  EQU     2
-FNBFAIL EQU     $80
-
-; The shared FujiNet username: creator 1, app 1, key 0. Every game in the
-; family reads the same slot, which is the point of it -- and the lobby writes
-; the CHOSEN ROOM'S URL to the same creator and app under the record's own
-; game_type, which is how the booted game learns where to connect.
-AKCREAT EQU     1
-AKAPP   EQU     1
-AKKEY   EQU     0
-AKMRD   EQU     0
-AKMWR   EQU     1

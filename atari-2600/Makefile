@@ -1,72 +1,44 @@
-# Makefile -- a convenience wrapper. build.sh is the real build.
+# The FujiNet Game Lobby for the Atari 2600. build.sh is the real build.
+#
+#   make                        build/lobby.bin
+#   make ENDPOINT=http://127.0.0.1:8090/games QA_ENDPOINT=...   a test server
+#   make run                    in a MAME window
+#   make <harness>              headless: see emu/ and README.md
 #
 # Standalone, like ../intv/ and ../coleco/: the shared clients/ core assumes a
 # keyboard and kilobytes of buffers, and this console has a joystick, three
 # buttons and 128 bytes of RAM.
 
-ENDPOINT ?= https://lobby.fujinet.online/
-PLATFORM ?= a2600
-FN2600   ?= $(HOME)/Workspace/fujinet-firmware/pico/atari-2600
-MAME_DIR ?= $(HOME)/Workspace/mame
-SECS     ?= 60
+ENDPOINT    ?= https://lobby.fujinet.online/games
+QA_ENDPOINT ?= https://qalobby.fujinet.online/games
+PLATFORM    ?= a2600
+FN2600      ?= $(HOME)/Workspace/fujinet-firmware/pico/atari-2600
+MAME_DIR    ?= $(HOME)/Workspace/mame-a2600
+MAME_EXE    ?= a2600
+SECS        ?= 60
 
-SRC := $(wildcard src/*.asm src/*.inc)
-ENV  = ENDPOINT="$(ENDPOINT)" PLATFORM="$(PLATFORM)" FN2600="$(FN2600)"
+export ENDPOINT QA_ENDPOINT PLATFORM FN2600 MAME_DIR MAME_EXE SECS
 
-.PHONY: all layout run runlayout shot colours frames cursor nametest boottest \
-        pagetest probe emu install clean
+HARNESSES := menutest listtest qatest nametest boottest frames probe
+
+.PHONY: all run $(HARNESSES) install clean FORCE
 
 all: build/lobby.bin
-build/lobby.bin: $(SRC) build.sh tools/checkbanks.py tools/mktail.py
-	$(ENV) ./build.sh
 
-# The screen with no network at all: the kernel, the colours and the geometry.
-layout: build/layout.bin
-build/layout.bin: $(SRC) build.sh
-	$(ENV) ./build.sh layout
+# Always: the endpoints come from the environment, and a changed one has to
+# reach the image.
+build/lobby.bin: FORCE
+	./build.sh
 
-# Interactive, in a window.
 run: all
-	MAME=$(MAME_DIR) ./run.sh lobby
-runlayout: layout
-	MAME=$(MAME_DIR) ./run.sh layout
+	./run.sh
 
-# Headless.
-#
-# NOT -nothrottle for anything that talks to a server: a round trip is wall
-# clock and an unthrottled run outruns it. FAST=1 is only for the layout ROM,
-# which waits on nothing.
-shot: layout
-	MAME=$(MAME_DIR) FAST=1 SECS=10 ./run.sh layout shot
-
-colours: all
-	MAME=$(MAME_DIR) SECS=$(SECS) ./run.sh lobby colours
-frames: all
-	MAME=$(MAME_DIR) SECS=$(SECS) ./run.sh lobby frames
-cursor: layout
-	MAME=$(MAME_DIR) FAST=1 SECS=20 ./run.sh layout cursor
-pagetest: all
-	MAME=$(MAME_DIR) SECS=$(SECS) ./run.sh lobby pagetest
-probe: all
-	MAME=$(MAME_DIR) SECS=$(SECS) ./run.sh lobby probe
-
-# THESE TWO WRITE TO A REAL FUJINET. nametest changes the username appkey
-# every client on the machine shares and prints what it found so it can be put
-# back; boottest rewrites the last host slot and mounts something.
-nametest: all
-	MAME=$(MAME_DIR) SECS=120 ./run.sh lobby nametest
-boottest: all
-	MAME=$(MAME_DIR) SECS=120 ./run.sh lobby boottest
-
-# Re-graft the cartridge device into MAME. Needed after ANY edit to a shared
-# firmware source -- MAME compiles its own copies.
-emu:
-	$(FN2600)/emu/apply.sh
-	$(MAKE) -C $(MAME_DIR) -j$$(nproc) NOWERROR=1 REGENIE=1
+$(HARNESSES): all
+	./run.sh $@
 
 # Where fujinet-config's LOBBY entry expects to find this.
 install: all
-	@echo "copy build/lobby.bin to your TNFS host as /a2600/lobby.bin"
+	@echo "copy build/lobby.bin to ec.tnfs.io as /a2600/lobby.bin"
 	@echo "  (fujinet-config/atari-2600/src/hosts.asm:LBPATH)"
 
 clean:

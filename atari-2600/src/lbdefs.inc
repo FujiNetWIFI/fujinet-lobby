@@ -1,400 +1,280 @@
-; lbdefs.inc -- the wire format, the screen, and the 128 bytes.
+; lbdefs.inc -- what every lobby bank agrees on.
 ;
-; Equates only, so this goes BEFORE the ORG next to fujinet.inc.
+; Equates only, so this is included BEFORE the ORG, next to fujinet.inc.
 ;
-; This console has 128 bytes of RAM and the stack mirrors into the top of
-; them. What that buys, once accepted, is a design where the CARTRIDGE holds
-; the state: a 215-byte record is read out of the cartridge's 512-byte reply
-; window IN PLACE and rendered from there, and the four strings a boot needs
-; live in the cartridge's path buffers. Nothing below is a buffer.
+; The engine under this lobby is fujinet-config/atari-2600 (be99dd5): its
+; transport, its framed kernel and selection bar, its keyboard, its SELECT
+; menu, its sounds and its boot bank. This file is that port's cfgdefs.inc
+; with the browser, copy and wifi equates taken out and the lobby's put in.
+;
+; The banks do not share code, they share ZERO PAGE. A bank switch replaces
+; every byte of $1000-$17FF -- the high 2K is the mailbox in its entirety -- so
+; each bank carries its own copy of fujilib and fujidisp, and the only things
+; that cross are these variables and what the cartridge is holding: the text
+; planes, the reply window and the four path buffers.
 
-; ---------------- the banks ----------------
-; A bank switch replaces every byte of $1000-$17FF, so each bank carries its
-; own copy of every module it calls; only zero page crosses. The text planes,
-; the reply window and the path buffers are CARTRIDGE state and survive the
-; switch, which is why a bank change is a screen change and nothing has to be
-; copied.
-;
-; Image = (N+1) * 2048 with N in {1,3,7,15} -- MAME's cart slot accepts no
-; other size -- so seven banks and 16K.
-;
-; THE FETCH HAS A BANK OF ITS OWN, as in the sibling ports: net.inc and
-; url.inc are ~550 bytes together and the list bank needs its room for the
-; kernel, the renderer and the scroll. A bank with no display kernel of its
-; own does not care that the screen is blanked while it talks.
-BANKLST EQU     0               ; the room list. Bank 0 is where the cold stub
-                                ;   sends us, so it is the first screen by
-                                ;   construction.
-BANKFET EQU     1               ; fetch a page, stage a record, count pages
-BANKNAM EQU     2               ; the on-screen keyboard and the username
-BANKPRP EQU     3               ; host slot and appkey: everything that has to
-                                ;   happen before a mount can be asked for
-BANKBOT EQU     4               ; set the path, mount, watch the bar, swap
-BANKCHT EQU     5               ; the chat room's URL
-BANKSPR EQU     6               ; the spare bank. An image has to be one of
-                                ;   four sizes and 16K is the one that fits
-                                ;   five banks, so two exist whether or not
-                                ;   they are wanted; each holds a stub back to
-                                ;   bank 0, so a stray switch is survivable
-                                ;   rather than a jump into a page of BRK.
-NBANKS  EQU     7
+; The bank trampoline and the rest of the tail's entry points, at FIXED
+; addresses because the banks are assembled separately. lbtail.asm ORGs each
+; one at its equate and fails the build if the routine before runs into it.
+CFGOTO  EQU     FNTAIL
+SNDPOL  EQU     $1F2A           ; FNGO's spin: a sound tick once a frame's time
+SNDERR  EQU     $1F53           ; play the error beep
+SNDMNU  EQU     $1F57           ; play the menu's two-tone
+SNDCUE  EQU     $1F59           ; play cue A
+SNDKEY  EQU     $1F6D           ; a click for input mask A; A is preserved
+VBTAIL  EQU     $1F7F           ; the frame's blanking work, then VBLANK off
 
-; The trampoline, at a fixed address in the fixed tail because the banks are
-; assembled separately. See lbtail.asm.
-LBGOTO  EQU     FNTAIL
+; Cue offsets into the tail's SNDTAB, checked there.
+CUETIK  EQU     1               ; a stick step
+CUEBLP  EQU     4               ; FIRE
+CUEMNU  EQU     7               ; SELECT opens a menu
+CUEERR  EQU     11              ; an error line
+CUEUP   EQU     15              ; a boot begins
+CUEOK   EQU     21              ; the image is in
 
-; ---------------- what to do on arrival ----------------
-; A bank switch is a JUMP, never a call: the store that switches is the last
-; instruction fetched from the old bank, so there is no return address to come
-; back to. "Where to carry on" is therefore DATA, in LBENT.
-ENCOLD  EQU     0               ; the list, from scratch -- and it MUST be 0,
-                                ;   because the cold stub forces this value
-ENLIST  EQU     1               ; the list, redrawing what is already there
-ENSHOWN EQU     2               ; the list, already drawn -- just run
-ENFETCH EQU     3               ; the fetch bank: one page
-ENSTAGE EQU     4               ; the fetch bank: stage the selected record
-ENCOUNT EQU     5               ; the fetch bank: how many pages are there
-ENNAME  EQU     6               ; the keyboard
-ENPREP  EQU     7               ; claim a host slot and write the appkey
-ENBOOT  EQU     8               ; mount and boot the staged room
-ENCHAT  EQU     9               ; the chat URL screen
+; ---------------- the display ----------------
+TP0     EQU     $1800
+TP1     EQU     $1880
+TP2     EQU     $1900
+TP3     EQU     $1980
+TP4     EQU     $1A00
+TP5     EQU     $1A80
 
-; ---------------- the path buffers ----------------
-; The strings too big for console RAM live in the CARTRIDGE, which cannot
-; spare 130 bytes for two URLs out of 128. They are filled while the record
-; they come from is still in the reply window and read back long after it is
-; gone.
-;
-; PBNAME doubles as the scroll's source: the room name is streamed in at the
-; same moment as the boot strings, and FB_PATH then slides a window over it
-; with no further round trip.
-;
-; There are five things that want a buffer and there are four buffers, so one
-; pair has to share. It is the boot path's and the keyboard's, because those
-; two are the pair that provably cannot be live together: the keyboard is a
-; screen of its own, reached from the list by SELECT, and staging happens on
-; the way out of the list by FIRE. Whichever ran last wrote the buffer, and
-; whichever runs next rewrites it before reading it.
-PBURL   EQU     FP_SEL0         ; the room's serverurl, for the appkey handoff
-PBNAME  EQU     FP_SEL1         ; the room name, for the bounce scroll
-PBHOST  EQU     FP_SEL2         ; the client_url's host half
-PBPATH  EQU     FP_SEL3         ; ...and its path half
-PBEDIT  EQU     FP_SEL3         ; what the keyboard is typing -- see above
+TROWS   EQU     21              ; FN_T_ROWS
+TCELLH  EQU     6               ; FN_T_CELL_H; the sixth line is always blank
+TLINES  EQU     TROWS*TCELLH    ; 126 scanlines of text
 
-; ---------------- the wire format, ?bin=2 ----------------
-; GET /view answers with a 3-byte header then COUNT fixed-stride records. The
-; layout is the Go server's GameServerMin.appendAsBinary (server/model.go) and
-; is identical to the offsets in the intv and coleco ports' REC_* tables.
-;
-; bin=2 rather than bin=1: its first 189 bytes are byte-for-byte the bin=1
-; record -- that format is frozen forever by the server's own comment -- and
-; the 26 bytes it adds are the chat room's URL. Asking for the superset costs
-; 26 bytes a record and nothing else.
-;
-; Do NOT ask for &be=1. The Go server's big-endian path is the road much less
-; travelled, and the Intellivision port found corruption on it that always
-; landed on exact multiples of 256.
-LBHDRL  EQU     3               ; [count][reserved][reserved]
-LBHCNT  EQU     0               ; the count is the first of the three
-
-SVGT    EQU     0               ; appkey/game_type: the key_id the booted game
-                                ;   reads its server URL back from
-SVGAME  EQU     1               ; game[17]     -- the header row's text
-SVROOM  EQU     18              ; server[33]   -- the room row's text
-SVURL   EQU     51              ; serverurl[65]
-SVCLI   EQU     116             ; client_url[65]
-SVREG   EQU     181             ; region[3]    -- unused by any client today
-SVONL   EQU     184             ; online       -- ditto
-SVCUR   EQU     185             ; curplayers
-SVMAX   EQU     186             ; maxplayers
-SVPING  EQU     187             ; pingage, u16 -- always zero, reserved
-SVCHAT  EQU     189             ; chat url[26], uppercase, <= 25 chars
-SVSTRID EQU     215             ; bin=2. bin=1 is 189.
-
-SVGAMEL EQU     17
-SVROOML EQU     33
-SVURLL  EQU     65
-SVCLIL  EQU     65
-SVCHATL EQU     26
-
-; TWO RECORDS PER READ, and that is the number the reply window chooses: it is
-; 512 bytes and 2 * 215 = 430 fits, where three would not. Reading a whole
-; page in one go would need the second slice, and no 2600 client has ever
-; implemented slice paging.
-SVPERRD EQU     2
-SVRDLEN EQU     SVPERRD*SVSTRID
-
-; ---------------- paging ----------------
-; NINE RECORDS A PAGE, and the nine is load-bearing rather than a taste.
-;
-; A page draws a header row whenever the game name changes, so the worst case
-; -- every record a different game -- is two rows per record. Nine records can
-; therefore never overflow eighteen list rows, whatever the server sends.
-;
-; That one property pays for three things the sibling ports had to build:
-;
-;   * NO PAGE STACK. The Intellivision and the ColecoVision keep a ten-deep
-;     stack of page-start offsets because a page that deferred a widowed
-;     header does not start where arithmetic says it does. Here page N starts
-;     at 9N, always, so going back is a decrement.
-;   * NO WIDOW RULE. intv/st_list.bas defers a record whose header would have
-;     no room row under it. Nothing can be widowed here.
-;   * A CHEAP PAGE COUNT. The Intellivision re-walks the ENTIRE list with
-;     pagesize=255 to count pages, because headers make the count
-;     uncomputable from the total. With a fixed stride it is
-;     ceil(total / 9) -- and the total is the first byte of a reply, so
-;     counting is one request whose body is never read.
-;
-; The cost is density: nine rooms of one game use ten of the eighteen rows.
-; On a twelve-column screen that is the better trade.
-LBPGSZ  EQU     9
-
-; PAGING PAST THE END IS AN HTTP 404, NOT AN EMPTY REPLY. server/actions.go
-; answers a platform with no servers -- and an offset past the last one -- with
-; 404 and a JSON body, which has a perfectly plausible length and would parse
-; as a record count of whatever its first byte happens to be. The only place
-; that is visible is NET_STATUS's fourth byte, so NSDEVST is checked on every
-; settle and a failure with LBPAGE > 0 steps back a page and refetches.
-
-; ---------------- the screen: 12 columns, 21 rows ----------------
-;   0        LOBBY   n/m     the title, and which page of how many
-;   1-18     the list: a game header row wherever the game name changes,
-;            a room row under it. Rooms are what the cursor selects; games
-;            are not.
-;   19       SEL=<name>      the player name, ON the key that changes it --
-;                            which is the only way a legend fits in twelve
-;                            columns at all
-;   20       RST=REFRESH
-RTITLE  EQU     0
-RLIST0  EQU     1
-NLISTR  EQU     18              ; list rows
-RLISTN  EQU     RLIST0+NLISTR-1
-RNAME   EQU     19
-RHINT   EQU     20
-
-; Nine records can never overflow eighteen rows, which is what removes the
-; widow rule. An assembly-time failure rather than a comment, because the
-; overflow would be a truncated page that looked exactly like a short one.
-;
-; This test has to come AFTER NLISTR, not up beside LBPGSZ where it reads
-; better: AS resolves an IF in its FIRST pass, and a condition naming a symbol
-; defined further down the file is not a build error -- it quietly takes the
-; branch it should not.
-        IF      2*LBPGSZ>NLISTR
-        ERROR   "a page of LBPGSZ records can widow a header in NLISTR rows"
+; NTSC colours. The frame and the bar share COLUPF, so a bar row's stretch of
+; the frame sides takes the bar colour.
+        IFDEF   MONO
+COLFRM  EQU     $01             ; black on screen, nonzero for the kernel
+COLBAR  EQU     $01
+COLTTL  EQU     $0E
+COLPTH  EQU     $0E
+COLTXT  EQU     $0E
+COLERR  EQU     $0E
+COLHNT  EQU     $0E
+COLHI   EQU     $0E
+        ELSE
+COLFRM  EQU     $9A             ; light blue
+COLBAR  EQU     $84             ; blue: the selection bar and the title strip
+COLTTL  EQU     $1E             ; gold
+COLPTH  EQU     $9C             ; light blue
+COLTXT  EQU     $0E             ; white
+COLERR  EQU     $46             ; red
+COLHNT  EQU     $08             ; grey
+COLHI   EQU     $C8             ; green: the progress bar, the keyboard caret
         ENDIF
 
-; A room row is seven columns of name and five of "cur/max", right-flushed.
+; ---------------- the lobby screen ----------------
 ;
-; Five, not four, and the fifth is not spare: a full table of sixteen reads
-; "12/16", and a count field that could not hold two digits either side would
-; have to clamp at nine and lie about the room. Seven visible characters
-; against a 33-byte field is why the selected row bounce-scrolls -- truncation
-; alone cannot tell two tables of one game apart, and "TABLE T" is exactly
-; that failure.
-RMNAMEW EQU     7
-RMCNTW  EQU     FNTCOL-RMNAMEW
+;   row 0       GAME LOBBY | # QA MODE #     the title strip
+;   row 1       THOMC                        the username, path buffer 1
+;   row 2       GAME  ONLINE | <game name>   the heading, buffer 2 in a game
+;   rows 3-16   the list: '>' gutter, name, count right-flushed
+;   row 17      status: what is being fetched, or what went wrong
+;   rows 18-20  the keys
+LTITLE  EQU     0
+LNAME   EQU     1
+LHEAD   EQU     2
+LROW0   EQU     3               ; the first list row
+LROWS   EQU     14              ; list rows, and the page size asked for
+LROWQA  EQU     11              ; the page size in QA mode, as C's "- 3"
+LQNOT1  EQU     15              ; QA mode's two notes, under its shorter list
+LQNOT2  EQU     16
+LSTAT   EQU     17
+LHINT   EQU     18              ; rows 18-20
+LHELLO  EQU     9               ; the welcome: "WELCOME," and the name below
 
-NAMEMAX EQU     8               ; the appkey username: 2-8 of A-Z0-9
-NAMEMIN EQU     2
+        IF      LROW0+LROWS<>LSTAT
+        FATAL   "the list does not end on the status row"
+        ENDIF
+        IF      LROW0+LROWQA>=LQNOT1
+        FATAL   "QA mode's notes overlap its list"
+        ENDIF
 
-; ---------------- row classes and colours (NTSC) ----------------
-; The kernel colours each row from LBCLS, one byte a row, on the seam line.
-; See lbdisp.inc for why that line is free and what it costs.
-CBLACK  EQU     $00
-CBLUE   EQU     $84             ; chrome, and the side border
-CTEAL   EQU     $B4             ; a game header's band
-CRED    EQU     $44             ; the selected room
-CWHITE  EQU     $0E
-CBORDER EQU     CBLUE
+; LBRCOLS -- a list bank's row colour table, RCOLTB. ONE macro, so the list,
+; the fetch and the menu banks -- which all show the same screen -- cannot
+; drift apart; only the status row's colour is the caller's.
+LBRCOLS MACRO   ST,{GLOBALSYMBOLS}
+RCOLTB: DB      COLTTL,COLPTH,COLTTL
+        REPT    LROWS
+        DB      COLTXT
+        ENDM
+        DB      ST
+        DB      COLHNT,COLHNT,COLHNT
+        IF      *-RCOLTB<>TROWS
+        FATAL   "RCOLTB is not one byte per row"
+        ENDIF
+        ENDM
 
-; A ROW'S CLASS IS ITS COLOUR, not an index into a palette, and that is what
-; makes the seam line cheap: one zero-page,X load straight into COLUBK, 23
-; cycles in, where a class plus a palette lookup would be 32 and right on the
-; border's edge. The names exist so a renderer reads as intent.
-;
-; What it gives up is a per-class INK. Every background here is luminance 0 or
-; 4 under white, so there is nothing to gain -- and the seam line has
-; thirty-five cycles spare if that ever stops being true.
-;
-; It also means nothing records what a row was BEFORE it was selected. That is
-; fine, and it is fine by construction: the cursor only ever lands on a room
-; row, and every room row is CLROOM, so deselecting is a store of a constant.
-; A second room colour -- dimming an offline room, say -- would have to bring
-; a byte to remember it by, which is why offline rooms are not dimmed.
-CLCHROM EQU     CBLUE           ; the title, the name row, the hint
-CLHDR   EQU     CTEAL           ; a game header
-CLROOM  EQU     CBLACK          ; a room
-CLSEL   EQU     CRED            ; the selected room
+; ---------------- the server's records ----------------
+; bin=1, from server/model.go. A list reply is [count][0][0] then count
+; records; the instance has no header at all.
+LBHDR   EQU     3
+GREC    EQU     19              ; /games: game_type, game[17], players
+GDTYPE  EQU     0
+GDNAME  EQU     1
+GDNAML  EQU     17
+GDPLR   EQU     18
+TREC    EQU     36              ; /games/{t}: id, server[33], max, cur
+TDID    EQU     0
+TDNAME  EQU     1
+TDMAX   EQU     34
+TDCUR   EQU     35
+IURL    EQU     0               ; /games/{t}/{id}: url[65], client_url[65]
+IURLL   EQU     65
+ICLI    EQU     65
+ICLIL   EQU     65
+ILEN    EQU     130
 
-; The blue side border is not only decoration, it is also the seam line's
-; DEADLINE. The playfield draws OVER the background, so a COLUBK store landing
-; under the border cannot be seen -- which is what lets the seam reprogramme
-; the background at all, rather than having to finish inside hblank.
-;
-; PF0's high nibble is pixels 0-15 and PF1 drawn MSB first is pixels 16-31, so
-; the sibling ports' $F0/$F0 gives a 32-pixel border. THIS PORT LIGHTS PF0
-; ONLY, for sixteen: the seam's store completes at cycle 23, which is pixel 1,
-; so fifteen pixels of margin is already an order of magnitude more than it
-; needs -- and the other sixteen pixels a side are worth more as band. A row's
-; colour then runs pixels 16-143 instead of 32-127, which on a screen whose
-; whole hierarchy is carried by the background is the difference between a
-; band and a stripe.
-PFEDGE0 EQU     $F0             ; pixels 0-15, mirrored to 144-159
-PFEDGE1 EQU     $00
+        IF      LBHDR+LROWS*TREC>512
+        FATAL   "a page of tables no longer fits one reply slice"
+        ENDIF
+
+; ---------------- banks ----------------
+BANKLST EQU     0               ; the screen: list, cursor, menu results
+BANKFET EQU     1               ; all N: traffic, a frame at a time
+BANKPRP EQU     2               ; the username appkey, and the join
+BANKEDT EQU     3               ; the on-screen keyboard
+BANKBOT EQU     4               ; mount and boot, with a progress bar
+BANKMNU EQU     5               ; the SELECT action menu
+
+; CFSUB on entry to the list bank, when neither CFF flag is set. LE_COLD MUST
+; be 0: it is what CFCOLD's zeroed RAM says.
+LE_COLD EQU     0               ; power-on: check the cart, get the name
+LE_HELLO EQU    1               ; the welcome, then LE_CTX
+LE_CTX  EQU     2               ; draw the frame and fetch the list
+LE_SHOW EQU     3               ; the list is in the window: draw it, run
+LE_HOLD EQU     4               ; a join failed: hold the error, then LE_CTX
+LE_NOCART EQU   5               ; no cartridge answering: nothing can be drawn
+
+; What LE_HOLD says, in CFN, with CFERR after it when it is not zero.
+HM_SRV  EQU     0               ; the table's urls could not be fetched
+HM_CLI  EQU     1               ; its client_url names no host and file
+HM_HOST EQU     2               ; reading or writing the host slots failed
+HM_MNT  EQU     3               ; MOUNT_HOST failed
+
+; ... to the fetch bank.
+FT_LIST EQU     0               ; a page of games, or of one game's tables
+FT_INST EQU     1               ; the selected table's urls, then the join
+
+; ... to the prep bank, when CFF_EDIT is not set.
+PR_NAME EQU     0               ; read the username appkey
+PR_JOIN EQU     1               ; the instance is in the window: join it
+
+; The boot bank's sub-states. On entry PATH BUFFER 0 HOLDS THE FULL PATH of
+; the image and CFHOST the mounted host slot; the bank takes no argument.
+BT_GO   EQU     0               ; MOUNT_IMAGE answered: judge the boot state
+BT_FAIL EQU     1
+BT_JING EQU     2               ; the image is in; its cue is playing
+BT_WAIT EQU     3               ; MOUNT_IMAGE out: the image is arriving
+
+; The keyboard's one field, in CFEFLD, and what it reports back in CFSUB.
+ED_NAME EQU     0
+ED_NO   EQU     0               ; cancelled
+ED_OK   EQU     1               ; accepted
+NAMEMIN EQU     2               ; C's get_username(): 2 to 8 characters
+NAMEMAX EQU     8
+
+; The action menu: a bank enters it with CFSUB = which menu and CFGOTO
+; BANKMNU; it comes back with CFF_MENU set and CFSUB = the item, or MNNONE.
+MN_GAMES EQU    0               ; REFRESH, QA MODE, NAME
+MN_TABLES EQU   1               ; ... and BACK
+MN_EDIT EQU     2               ; ACCEPT, CANCEL, CLEAR
+MNNONE  EQU     $FF
+MI_REFR EQU     0
+MI_QA   EQU     1
+MI_NAME EQU     2
+MI_BACK EQU     3
+
+; CFFLAG bits.
+LBF_QA  EQU     $01             ; QA mode: the other endpoint
+LBF_GAME EQU    $02             ; in a game: the list is its tables
+CFF_EDIT EQU    $04             ; an edit is outstanding; CFSUB has its verdict
+CFF_MENU EQU    $08             ; the menu answered; CFSUB has the item or MNNONE
+LBF_1ST EQU     $20             ; no username yet: the keyboard cannot cancel
 
 ; ---------------- zero page ----------------
-; $80-$8C is the transport's (fujinet.inc) and $81/$82 the display kernel's;
-; $A8/$A9 are INSCAN's. Everything else below is ours.
-;
-; $80-$A6 is ALSO the ROM swap stub's landing ground, and unlike the sibling
-; game ports -- which boot nothing and take the whole region as theirs -- this
-; client really does swap. It is still safe to keep the kernel's cells and the
-; row-class table there: FNSWAP copies the 39-byte stub in and jumps to it,
-; and the stub never returns. No frame is ever drawn after the copy, so
-; nothing reads LBCLS again. What must NOT live here is anything the boot
-; sequence itself still needs, and nothing does -- by then every string it
-; uses is in a cartridge path buffer.
-LBIDX   EQU     $84             ; a render loop's index. Its own cell because
-                                ;   LBTMP is not safe across a call.
-LBTMP   EQU     $85             ; scratch. SHORT-LIVED means exactly that: any
-                                ;   routine you call may clobber it.
-LBROW   EQU     $8D             ; kernel: the row being drawn, 0-20
-LBLINE  EQU     $8E             ; kernel: ink lines left in it
+; $80-$A6 is the swap stub's landing ground and the transport's scratch, so
+; nothing there may hold anything a boot needs. The stack runs down from $FF
+; and must stay above $C0.
+LBGEN   EQU     $81             ; FNENDR/UICELL: the generation before the store
+LBGCNT  EQU     $82             ;   ... and the bound on the wait for its change
 
-; LBCLS -- the per-row class table, one byte a row, read by the seam line.
-;
-; TWENTY-TWO entries, not twenty-one: the seam at the bottom of row 20
-; programmes row 21, which does not exist, and giving that entry the chrome
-; class is what turns the handover to the bottom band into a colour the kernel
-; was going to write anyway.
-;
-; In ZERO PAGE, and that is the one place this port departs from
-; fujinet-5cardstud/atari-2600/src/cdisp.inc, whose equivalent table is in
-; ROM. A seat's colour there is a function of the layout; a lobby row's is a
-; function of what the server sent, so the table has to be written at render
-; time. Zero-page,X costs four cycles flat -- one LESS than the ROM form,
-; which pays a fifth whenever its table straddles a page.
-LBCLS   EQU     $8F             ; $8F-$A4
-LBCLSN  EQU     FNTROW+1
+CFTMPA  EQU     $8C
+CFTMPB  EQU     $8D
 
-INRPT   EQU     $A5             ; INREPT's auto-repeat countdown
-LBDGT   EQU     $A6             ; LBDEC's digit and its leading-zero latch
-LBNUM   EQU     $A7             ; the value LBDEC is printing
+; The keyboard's grid cursor, NOT the action menu's CFMENU/CFMLEN: the menu is
+; modal over the grid, so both cursors are live at once.
+EDCOL   EQU     $8F
+EDROW   EQU     $90
 
-; ---------------- the application's own ----------------
-; $AA-$BA is PERSISTENT: written by one bank and read by another, so nothing
-; may alias it. Seventeen cells, and they are all of them.
-LBSEL   EQU     $AA             ; the SCREEN ROW the cursor is on
-LBIDXS  EQU     $AB             ; the RECORD it is on, 0-based within the page.
-                                ;   Both, because the colour table is indexed
-                                ;   by row and the server is indexed by record
-LBCNT   EQU     $AC             ; rooms drawn on this page
-LBFULL  EQU     $AD             ; the server filled the ask, so a next page
-                                ;   may exist
-LBPAGE  EQU     $AE             ; the page being shown, 0-based
-LBPAGES EQU     $AF             ; how many there are, 0 = not counted yet
-LBGT    EQU     $B0             ; the staged room's game_type: the appkey KEY
-                                ;   the booted game reads its server back from
-LBERR   EQU     $B1             ; the last failure
-LBSTEP  EQU     $B2             ; where it happened: 1 open 2 status 3 read
-                                ;   4 stage 5 host 6 appkey 7 boot
-LBENT   EQU     $B3             ; EN*: what the bank being entered should do
-LBFRAME EQU     $B4             ; a free-running frame counter
-LBINP   EQU     $B5             ; THE INPUT LATCH. Scanned by DFRAME in every
-                                ;   bank and OR'd in; whichever hook cares
-                                ;   drains it. See lbdisp.inc.
-LBTMR   EQU     $B6             ; idle-before-scroll, and failure pauses
-LBSCRL  EQU     $B7             ; the scroll window's offset into the name
-LBSDIR  EQU     $B8             ; which way it is panning
-LBSTG   EQU     $B9             ; nonzero: the path buffers hold the room the
-                                ;   cursor is on, so FIRE needs no round trip
-LBKEY   EQU     $BA             ; THIS FRAME'S input, drained out of LBINP.
-                                ;   Its own cell and not LBTMP: every handler
-                                ;   below the first test is reached through a
-                                ;   call that borrows the scratch, and 5 Card
-                                ;   Stud's move cursor walked on its own for
-                                ;   exactly that reason -- the second test of
-                                ;   a frame read a string length as a press.
+; The display kernel's and the sound engine's.
+ROWN    EQU     $91             ; the text row the kernel is on
+ROWEND  EQU     $92             ; the scanline that row's ink ends at
+BARY    EQU     $93             ; 6 * the row with a '>' in column 0, or $FF
+SNDPTR  EQU     $94             ; the next note in SNDTAB; 0 is idle
+SNDDUR  EQU     $95             ; frames left on this note, minus one
+SNDVOL  EQU     $96             ; AUDV0 for this cue; 0 when nothing plays
+SAVSP   EQU     $97             ; the stack pointer, while the kernel uses S
+BTPF    EQU     $98             ; the boot bar's PF2; only the boot bank's
+                                ;   kernel reads it
 
-; ---------------- $BB-$CB: bank-local, and deliberately aliased ----------
-; The banks are different 2K images and only zero page crosses between them,
-; so a cell that exactly one bank touches is one cell. This is the same
-; bank-local overlap 5 Card Stud's CDCNT/SNDCNT uses and Battleship's
-; placement screen uses; what makes it safe is that each column below is
-; reachable only from its own bank, and nothing in either column outlives the
-; bank switch that ends it.
-LBNLEN  EQU     $BB             ; characters typed so far   -- NAME BANK ONLY
-LBKCOL  EQU     $BC             ; the grid cursor's column  -- NAME BANK ONLY
-LBKROW  EQU     $BD             ; ...and its row            -- NAME BANK ONLY
+; Per-bank scratch, $99-$9B and $9C-$A2. No byte here is live in two banks at
+; once and none is needed after a bank switch.
+LBQ0    EQU     $99
+LBQ1    EQU     $9A
+LBQ2    EQU     $9B
+LBP0    EQU     $9C
+LBP1    EQU     $9D
+LBP2    EQU     $9E
+LBP3    EQU     $9F
+LBP4    EQU     $A0
+LBP5    EQU     $A1
+LBP6    EQU     $A2
 
-LBREQ   EQU     $BB             ; the request in flight     -- FETCH BANK ONLY
-LBROWS  EQU     $BC             ; the next list row to draw. Fetch-bank-only
-                                ;   because bank 0 finds its rows by scanning
-                                ;   LBCLS for a colour, not by counting them.
-LBAVL0  EQU     $BD             ; NET_STATUS bytes waiting
-LBAVL1  EQU     $BE
-                                ; $BF-$C0 are free. They held the settle
-                                ; loop's "previous reading" until the floor
-                                ; turned out to be the whole condition -- see
-                                ; NSETL in net.inc.
-LBRXL0  EQU     $C1             ; the READ's reply length, captured at once
-LBRXL1  EQU     $C2
-LBMIN0  EQU     $C3             ; the byte count THIS CHUNK will not settle
-LBMIN1  EQU     $C4             ;   below
-LBTRIES EQU     $C5             ; the settle loop's bound
-LBDLY   EQU     $C6             ; its inter-poll delay: in memory, because
-                                ;   NFRAME counts in X and Y and comes back
-                                ;   with both gone
-LBGOT   EQU     $C7             ; records consumed out of this page so far,
-                                ;   which is also the number of room rows
-                                ;   drawn: every record draws exactly one --
-                                ;   and, because it is zero for the first
-                                ;   record, it is also what says that record
-                                ;   always gets a header
-LBCHUNK EQU     $C8             ; records in the chunk now in the window
-LBCHI   EQU     $C9             ; which of them is being rendered. Its own
-                                ;   cell and not LBIDX, because LBFLD borrows
-                                ;   LBIDX to walk a field and would eat the
-                                ;   loop counter under it -- the family's
-                                ;   "a scratch cell is not safe across a call"
-                                ;   rule.
+; Lobby state that crosses banks.
+LBLERR  EQU     $A3             ; the last list fetch's failure, 0 = none
+LBLSTP  EQU     $A4             ;   ... and where it happened; LBLOAD while
+                                ;   the list is being fetched
+LBNLEN  EQU     $A5             ; the username's length: what is in buffer 1
+LBULEN  EQU     $A6             ; the server url's length, during a join
+LBLOAD  EQU     $FF             ; LBLSTP: no list yet, say nothing
 
-; THE PREVIOUS RECORD'S GAME NAME, AS A 16-BIT HASH -- and this is the one
-; place this client is inexact where the ColecoVision is exact.
-;
-; A header row is drawn wherever the game name changes, so a record has to be
-; compared against the one before it. coleco/st_list.c keeps
-; `static char prevgame[17]` and compares the bytes. Neither half of that is
-; available here. There are no seventeen spare bytes on a machine with 128 --
-; and, decisively, THE PREVIOUS RECORD IS NO LONGER IN THE WINDOW: records
-; arrive two at a time and every committed transaction repaints the window, so
-; record k and record k-1 are in different chunks whenever k is even.
-;
-; So what crosses a chunk boundary is sixteen bits instead of seventeen bytes.
-; A collision merges two ADJACENT games under one header -- one missing header
-; row, and nothing else; the value is compared and never displayed. A page of
-; nine risks eight comparisons.
-LBGS0   EQU     $CA
-LBGS1   EQU     $CB
+CFSEL   EQU     $AA             ; the selected row, 0-based within the page
+CFCNT   EQU     $AB             ; records on this page
+CFHOST  EQU     $AC             ; the host slot the join mounted
+CFPAGE  EQU     $AD             ; the page, 0-based
+LBGT    EQU     $AE             ; the game_type whose tables are listed
+CFERR   EQU     $AF             ; the last FNE*
+CFSTEP  EQU     $B0             ; where it went wrong, for the error line
+LBSID   EQU     $B1             ; the selected table's id, for its urls
+CFFULL  EQU     $B2             ; the page was full: there may be a next one
+CFKEY   EQU     $B3             ; this frame's newly-pressed input
+CFMOPN  EQU     $B4             ; the menu bank's: nonzero until an item is chosen
+CFSUB   EQU     $B5             ; sub-state within the current bank
+CFRET   EQU     $B6             ; bank to return to from a modal screen
+LBGPG   EQU     $B7             ; the games page to go back to
+LBGSL   EQU     $B8             ;   ... and the game that was selected on it
+CFFLAG  EQU     $B9             ; LBF_* and CFF_* above
+CFTMR   EQU     $BA             ; holds, waits, polls
+CFN     EQU     $BB             ; the boot bank's last percentage
+CFMENU  EQU     $BC             ; action-menu cursor  | the boot bar's cells
+CFMLEN  EQU     $BD             ; action-menu length  | the boot watchdog
+CFELEN  EQU     $BE             ; characters typed so far
+CFEFLD  EQU     $BF             ; which field is being edited
 
-; ---------------- the stack ----------------
-; $CC-$FF, 52 bytes, 26 nested calls. The two sibling game ports give it
-; $C0-$FF for a measured depth of about sixteen; this client has more state
-; and a shallower call graph, so it takes twelve of those bytes back. "26 is
-; still enough" is a claim, so emu/stack.lua watermarks SP every frame and
-; fails if it ever goes below STKLOW.
-STKLOW  EQU     $CC
+; Path buffers. Four, and every one is spoken for:
+;   0  the boot path, "/a2600/x.bin" -- what the boot bank boots
+;   1  the username; during a join, briefly, the server url
+;   2  the game name, the tables screen's heading
+;   3  the keyboard's scratch; during a join, the host
+PBBOOT  EQU     FP_SEL0
+PBNAME  EQU     FP_SEL1
+PBGAME  EQU     FP_SEL2
+PBHOST  EQU     FP_SEL3
 
-; ---------------- requests ----------------
-RQPAGE  EQU     0               ; one page of the list
-RQONE   EQU     1               ; the selected record, to stage it
-RQCOUNT EQU     2               ; the total, whose body is never read
-
-; How long things wait, in frames.
-INDLAY  EQU     30              ; ~0.5s before a held direction repeats
-INRATE  EQU     6               ; ~10 a second after that
-IDLEFRM EQU     45              ; cursor still this long: stage and scroll
-SCRLTIC EQU     6               ; frames per scroll step
-SCRLHLD EQU     30              ; ...and the pause at each end
-FAILFRM EQU     150             ; ~2.5s after a failure
+HOSTSLN EQU     32              ; MAX_HOSTNAME_LEN: the stride in the reply
+NHOSTS  EQU     8               ; MAX_HOST_SLOTS
+DEVSLOT EQU     0               ; this console has one thing to mount into

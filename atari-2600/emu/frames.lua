@@ -1,82 +1,80 @@
--- frames.lua -- every frame must be 262 lines.
+-- frames.lua -- every frame is 262 lines, on every screen.
 --
--- The failure this exists for is silent. The seam line is inside a
--- WSYNC-bounded loop, so a seam that runs past cycle 76 does not glitch --
--- the next `sta WSYNC` is already on the following line and waits for the end
--- of THAT one, so the row quietly becomes seven scanlines instead of six. The
--- sibling port shipped exactly that: 142 lines of text, a 278-line frame, a
--- picture that rolls on anything that cares, and nothing on screen that
--- looked wrong.
+-- The failure this exists for is silent: a kernel or an APPVBL that runs long
+-- does not glitch, it quietly adds a scanline, and the picture rolls on any
+-- TV that cares. MAME's own screen does not show it. So the program's VSYNC
+-- is tapped and the gap between two of them measured.
 --
--- Not by counting frames spent in a bank: that measures where the program is,
--- not whether anything is on screen. Not by sampling the screen either --
--- screen:pixel() reads a bitmap MAME updates on its own schedule. What is
--- unambiguous is the program's own VSYNC: tap the write and measure the gap.
---
---   ./run.sh layout frames
---   DRIVE_LUA=emu/drive.lua ./run.sh lobby frames
---
--- BANK 1 IS EXCLUDED. It renders between chunk reads with the picture up, so
--- a frame in which a round trip landed is allowed to be long; every other
--- bank is not. Set STRICT=1 to hold it to 262 as well.
+-- A frame in which the bank changed is excused: a bank switch is a blanked
+-- screen change -- the list drawn, the fetch begun -- and draws with the
+-- display off by design. Every steady frame is judged: the list idle and
+-- moving, the menu, the keyboard, a fetch in progress.
 
-if os.getenv("DRIVE_LUA") then dofile(os.getenv("DRIVE_LUA")) end
+local L = dofile((os.getenv("A2600_EMU") or ".") .. "/lobby.lua")
 
-local FRAME  = 1 / 59.92
-local LINE   = FRAME / 262
-local BANKFT = 1                -- BANKFET in src/lbdefs.inc
-local STRICT = os.getenv("STRICT") ~= nil
-local SETTLE = tonumber(os.getenv("SETTLE") or "30")
+local LINE = (1 / 59.92) / 262
+local hist, n, bad = {}, 0, 0
+local last, lastbank, prevbank
 
-local hist = {}
-local last, lastbank, n, bad = nil, 0, 0, 0
-
-local sp = manager.machine.devices[":maincpu"].spaces["program"]
-
-local function report()
-    local keys = {}
-    for k in pairs(hist) do keys[#keys + 1] = k end
-    table.sort(keys)
-    local out = {}
-    for _, k in ipairs(keys) do
-        out[#out + 1] = string.format("%d:%d", k, hist[k])
-    end
-    print("LINES " .. table.concat(out, " "))
-    if n == 0 then
-        print("FRAMES: FAIL -- no frames seen at all")
-    elseif bad == 0 then
-        print(string.format("FRAMES: PASS -- %d frames, every one 262 lines",
-                            n))
-    else
-        print(string.format("FRAMES: FAIL -- %d of %d frames were not 262",
-                            bad, n))
-    end
-end
-
+local sp = L.sp()
 _G._frames = sp:install_write_tap(0x00, 0x00, "vsync", function(off, data, mask)
-    if (data & 0x02) == 0 then return end          -- VSYNC going ON only
+    if (data & 0x02) == 0 then return end           -- VSYNC going on only
     local t = manager.machine.time:as_double()
-    local bank = sp:readv_u8(0x1F0E)               -- FN_B_BANK
+    local bank = sp:readv_u8(L.FNBBNK)
     if last then
-        local gap = t - last
-        local lines = math.floor(gap / LINE + 0.5)
+        local lines = math.floor((t - last) / LINE + 0.5)
         n = n + 1
         hist[lines] = (hist[lines] or 0) + 1
-        -- The first frames follow a cold start that has already spent time on
-        -- the mailbox, so they are histogrammed but not judged.
-        local excused = (not STRICT)
-                        and (bank == BANKFT or lastbank == BANKFT)
-        if lines ~= 262 and n > SETTLE and not excused then
+        local excused = n < 30 or bank ~= lastbank or lastbank ~= prevbank
+        if lines ~= 262 and not excused then
             bad = bad + 1
-            if bad <= 20 then
-                print(string.format(
-                    "BAD FRAME #%d: %d lines at %.2fs, bank %d -> %d",
-                    bad, lines, t, lastbank, bank))
+            if bad <= 10 then
+                print(string.format("BAD FRAME: %d lines in bank %d, state %d",
+                                    lines, bank, sp:readv_u8(L.CFSUB)))
             end
         end
-        if n % 600 == 0 then report() end
     end
-    last, lastbank = t, bank
+    last, prevbank, lastbank = t, lastbank, bank
 end)
 
-_G._frames_stop = emu.add_machine_stop_notifier(function() report() end)
+L.run(function()
+    L.wait_list("the games")
+    L.frames(60)
+    L.press("down")
+    L.press("up")
+    L.press("left")             -- POWER=CONFIG, drawn in APPVBL
+    L.press("sel")              -- the menu
+    L.frames(30)
+    L.press("down", 2)
+    L.press("up", 2)
+    L.press("sel")
+    L.wait_list("the games again")
+    L.press("fire")             -- a fetch, watched a frame at a time
+    L.wait_list("the tables")
+    L.press("down", 14)         -- page 1
+    L.wait_list("page 1")
+    L.frames(30)
+    L.press("sel")              -- the keyboard, by way of the menu
+    L.frames(4)
+    L.press("down", 2)
+    L.press("fire")
+    L.wait(function() return L.ram(L.FNBBNK) == 3 end, 300, "the keyboard")
+    L.frames(30)
+    L.press("right", 3)
+    L.press("down", 2)
+    L.press("sel")
+    L.frames(30)
+    L.press("down")
+    L.press("fire")             -- CANCEL
+    L.wait_list("the list after CANCEL")
+    L.frames(30)
+
+    local keys, out = {}, {}
+    for k in pairs(hist) do keys[#keys + 1] = k end
+    table.sort(keys)
+    for _, k in ipairs(keys) do out[#out + 1] = k .. ":" .. hist[k] end
+    print("LINES " .. table.concat(out, " "))
+    L.check(n > 300 and bad == 0,
+            string.format("%d frames, %d not 262 lines outside a bank switch",
+                          n, bad))
+end)
