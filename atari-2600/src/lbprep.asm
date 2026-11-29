@@ -1,415 +1,418 @@
-; lbprep.asm -- bank 3: everything that has to be true before a mount can be
-; asked for.
+; lbprep.asm -- lobby bank 2: the FUJI device, everything but the boot.
 ;
-; THE ORDER IN HERE IS THE WHOLE THING. READ_HOST_SLOTS repaints the reply
-; window with 256 bytes of host names, so by the time it has run, the record
-; the player picked is GONE and its two 65-byte URLs with it. There is nowhere
-; in 128 bytes of console RAM to keep them. So they go into the cartridge's
-; path buffers first, and nothing else happens until they are all there.
+;   PR_NAME    read the username appkey; the keyboard if there is none
+;   CFF_EDIT   the keyboard answered: write the name, or ask again
+;   PR_JOIN    the table's urls are in the window: join it
 ;
-; The record has to be fetched again to be here at all. The list was rendered
-; chunk by chunk, two records at a time, so the selected record was repainted
-; out of the window several reads ago -- the ColecoVision re-fetches for the
-; same reason, and by the same route: pagesize=1 at the absolute offset.
+; This bank has no display. Every round trip here is a FUJI command the
+; FujiNet answers itself, in milliseconds, so it runs blanked between two
+; screens rather than carry a kernel it would hardly use.
+;
+; THE JOIN IS C's mount(), and joining a table sends nothing to the lobby
+; server. It is a local write and a reboot:
+;
+;   1. split client_url into a host and a path, while it is in the window
+;   2. appkey(creator 1, app 1, key game_type) = the table's server url --
+;      THE HANDOFF: the game about to boot reads that same key and learns
+;      where its server is
+;   3. a host slot naming that host, or the last one rewritten to name it
+;   4. MOUNT_HOST, then the boot bank: SET_DEVICE_FULLPATH, MOUNT_IMAGE
+;
+; EVERY TRANSACTION ZERO-FILLS THE WHOLE REPLY WINDOW, so all three strings
+; the join needs are copied out of it before the first one goes: the host
+; into buffer 3, the path into buffer 0, the url into buffer 1. Path buffers
+; are write-only, so a string parked in one can never be read back -- which is
+; why the host is hashed on its way in: the hash is what the host slots are
+; compared against. Buffer 1 is the username's home, and gets it back from
+; its appkey once the url has been written.
 
         CPU     6502
         INCLUDE "vcs.inc"
 
-PAD3    EQU     $81             ; the display kernel's 3-cycle pad target
-SAVSP   EQU     $82
-
-LBHASTX EQU     1               ; emits path buffers into TX
-LBHASPL EQU     1               ; ...and builds 256-byte payloads
+FNLPATH EQU     1
+FNLTX   EQU     1
+FNLGO   EQU     1               ; every FUJI command here is quick: wait for it
 
         INCLUDE "fujinet.inc"
         INCLUDE "lbdefs.inc"
-        INCLUDE "../build/tail.inc"
 
-PROW    EQU     8               ; the one row this screen has to say anything on
-PROWE   EQU     10              ; ...and where it says what went wrong
+; Scratch, this bank's only.
+PHASHL  EQU     LBP0            ; the host's hash...
+PHASHH  EQU     LBP1
+PHLEN   EQU     LBP2            ; ...and its length
+PSLOT   EQU     LBP3            ; the host slot being compared
+PHS     EQU     LBP4            ; where the host starts in the window
+PPS     EQU     LBP5            ; where the path starts: the '/' after it
+PTMP    EQU     LBP6
+PSHL    EQU     LBQ0            ; a slot's hash, to compare
+PSHH    EQU     LBQ1
 
         ORG     $1000
 
 START:  lda     #2
         sta     VBLANK
-        lda     #RTITLE
-        ldx     #RLISTN
-        jsr     FNCLSR
-        ldx     #(SJOIN)&$FF
-        ldy     #(SJOIN)>>8
-        jsr     FNSETP
-        lda     #PROW
-        jsr     FNSTRA
-        ldx     #PROW
-        lda     #CLHDR
-        sta     LBCLS,x
+
+        lda     CFFLAG
+        and     #CFF_EDIT
+        beq     ST1
+        lda     CFFLAG
+        and     #$FF-CFF_EDIT
+        sta     CFFLAG
+        jmp     EDRES
+
+ST1:    lda     CFSUB
+        cmp     #PR_JOIN
+        bne     ST2
+        jmp     JOIN
+
+; PR_NAME: C's register_user().
+ST2:    jsr     NAMERD
+        beq     ST3
+        lda     CFFLAG          ; nothing there: the keyboard, and it cannot
+        ora     #LBF_1ST        ;   be cancelled until there is a name
+        sta     CFFLAG
+        lda     #FP_SEL3
+        sta     FNRSEL+FH_PATHO
+        lda     #FP_RST
+        sta     FNRSEL+FH_PATHO
         lda     #0
-        sta     VBLANK
-        jsr     DINIT
-        jsr     DFRAME          ; one frame, so the word is on screen before
-                                ;   the first round trip stalls the picture
+        sta     CFELEN
+        jmp     GOEDIT
+ST3:    lda     #LE_HELLO
+        jmp     GOLIST
 
-        jsr     STAGE
-        bne     PFAIL
-        jsr     HOSTUP
-        bne     PFAIL
-        jsr     AKPUT           ; best effort: see below
+; ---------------------------------------------------------------------------
+; EDRES -- the keyboard answered.
+EDRES:  lda     CFSUB
+        cmp     #ED_OK
+        beq     ER1
+        lda     CFFLAG          ; cancelled: on the first run there is no
+        and     #LBF_1ST        ;   name to go back to, so ask again
+        bne     GOEDIT
+        lda     #LE_SHOW        ; the list is still in the window
+        jmp     GOLIST
 
-        lda     #ENBOOT
-        sta     LBENT
-        lda     #BANKBOT
-        jmp     LBGOTO
+; Accepted: the keyboard committed it into buffer 1 already. C writes the
+; appkey and fetches the list again.
+ER1:    lda     CFELEN
+        sta     LBNLEN
+        jsr     NAMEWR
+        lda     CFFLAG
+        and     #LBF_1ST
+        beq     ER2
+        lda     CFFLAG
+        and     #$FF-LBF_1ST
+        sta     CFFLAG
+        lda     #LE_HELLO
+        jmp     GOLIST
+ER2:    lda     #LE_CTX
+        jmp     GOLIST
 
-; A failure here leaves nothing mounted and nothing written that matters, so
-; the way back is a cold entry: the list is refetched, which is the right
-; thing anyway if the room the player picked has just gone away.
-PFAIL:  lda     #PROWE
-        jsr     FNROWA
-        ldx     #(SERR)&$FF
-        ldy     #(SERR)>>8
-        jsr     FNSETP
-        jsr     FNSTRC
-        lda     LBSTEP
-        jsr     LBDEC2
-        lda     #' '
-        sta     FNRSEL+FH_TCHR
-        lda     LBERR
-        jsr     FNHEX
-        jsr     FNENDR
-        ldx     #PROWE
-        lda     #CLSEL
-        sta     LBCLS,x
-        lda     #FAILFRM
-        sta     LBTMR
-PFWAIT: jsr     DFRAME
-        dec     LBTMR
-        bne     PFWAIT
-        lda     #ENCOLD
-        sta     LBENT
+GOEDIT: lda     #ED_NAME
+        sta     CFEFLD
+        lda     #BANKPRP
+        sta     CFRET
+        lda     CFFLAG
+        ora     #CFF_EDIT
+        sta     CFFLAG
+        lda     #BANKEDT
+        jmp     CFGOTO          ; does not return
+
+; GOLIST -- the list bank, entered as A says.
+GOLIST: sta     CFSUB
         lda     #BANKLST
-        jmp     LBGOTO
+        jmp     CFGOTO          ; does not return
 
 ; ---------------------------------------------------------------------------
-; APPVBL -- nothing. A press must not cancel a join half way through: by the
-; time this screen is up, a host slot is about to be rewritten.
-APPVBL: rts
-
-; ---------------------------------------------------------------------------
-; STAGE -- put everything a boot needs into the cartridge, while the record it
-; comes from is still in the window.
+; JOIN -- C's mount(), with the table's urls in the window.
 ;
-; THE ORDER IS THE WHOLE THING. READ_HOST_SLOTS repaints the window with 256
-; bytes of host names, so by the time the boot bank runs, this record is gone
-; and its two 65-byte URLs with it. There is nowhere in 128 bytes of console
-; RAM to keep them, so they go into the cartridge's path buffers and nothing
-; else happens until they are all there.
-;
-; The record has to be fetched again to be here at all: the list was rendered
-; chunk by chunk, so the selected record was repainted out of the window
-; several reads ago. One more round trip for one record is what the
-; ColecoVision does and for the same reason.
-STAGE:  lda     #0
-        sta     LBSTG
-        lda     #RQONE
-        sta     LBREQ
-        jsr     NCLOSE
-        jsr     NOPEN
-        bne     STBAD
-        lda     #LBHDRL
-        ldx     #0
-        jsr     NCHUNK
-        bne     STBAD
-        lda     FNRPLY+LBHCNT
-        beq     STBAD           ; the list is live and it moved under us
-        lda     #(SVSTRID)&$FF
-        ldx     #(SVSTRID)>>8
-        jsr     NCHUNK
-        bne     STBAD
-        jsr     FERECS
-        beq     STBAD
-
-        lda     #0
-        jsr     LBRPTR
-        ldy     #SVGT
-        lda     (FNPTRL),y
-        sta     LBGT
-        beq     STBAD           ; game_type 0: nothing to hand off through an
-                                ;   appkey, so there is nothing to boot into
-
-; The room's own URL, for the appkey the booted game reads.
-        lda     #PBURL
-        jsr     FNWSEL
-        jsr     FNWRST
-        lda     #SVURL
-        ldx     #SVURLL
-        jsr     FNWFLD
-
-; The room's name, for the bounce scroll. The same round trip pays for both.
-        lda     #PBNAME
-        jsr     FNWSEL
-        jsr     FNWRST
-        lda     #SVROOM
-        ldx     #SVROOML
-        jsr     FNWFLD
-
-        jsr     STSPLT
-        bne     STBAD
-        lda     #1
-        sta     LBSTG
-        lda     #FNEOK
-        rts
-STBAD:  lda     #0
-        sta     LBSTG
-        lda     #$FF
-        rts
-
-; ---------------------------------------------------------------------------
-; STSPLT -- split the record's client_url into a host and a path.
-;
-; It has to happen HERE, on the console side, while the bytes are in the
-; window. A path buffer cannot be read back -- the page it is written through
-; is write-only -- so a URL parked in one can never be parsed afterwards.
-;
-; "tnfs://ec.tnfs.io/a2600/lobby.bin" -> host "ec.tnfs.io", path
-; "/a2600/lobby.bin". A URL with no scheme is assumed to start at the host,
-; which is what every sibling port does; one with no '/' after the host has no
-; path and is rejected.
-STSPLT: lda     #SVCLI
-        sta     LBIDX
-SS1:    ldy     LBIDX
-        lda     (FNPTRL),y
-        beq     SS2             ; ran out: no scheme, so the host starts at 0
+; 1. Split client_url. "tnfs://ec.tnfs.io/a2600/game.bin" is host
+;    "ec.tnfs.io" and path "/a2600/game.bin"; with no scheme the host starts
+;    at once, as C's strstr() leaves it. No '/', an empty host or file, or a
+;    host too long for a slot is C's "Invalid client file" -- checked before
+;    anything is staged, so buffer 1 still holds the name.
+JOIN:   ldx     #ICLI
+JS1:    lda     FNRPLY,x
+        beq     JS3             ; no "://" at all
         cmp     #':'
-        bne     SS1B
-        iny
-        lda     (FNPTRL),y
+        bne     JS2
+        lda     FNRPLY+1,x
         cmp     #'/'
-        bne     SS1B
-        iny
-        lda     (FNPTRL),y
+        bne     JS2
+        lda     FNRPLY+2,x
         cmp     #'/'
-        bne     SS1B
-        iny
-        sty     LBIDX           ; the host starts just past the "://"
-        jmp     SS3
-SS1B:   inc     LBIDX
-        lda     LBIDX
-        cmp     #SVCLI+SVCLIL
-        bcc     SS1
-SS2:    lda     #SVCLI
-        sta     LBIDX
-
-SS3:    lda     #PBHOST
-        jsr     FNWSEL
-        jsr     FNWRST
-SS4:    ldy     LBIDX
-        lda     (FNPTRL),y
-        beq     SSBAD           ; a host with no path is not bootable
-        cmp     #'/'
-        beq     SS5
-        sta     FNRSEL+FH_PATHC
-        inc     LBIDX
-        lda     LBIDX
-        cmp     #SVCLI+SVCLIL
-        bcc     SS4
-        bcs     SSBAD
-
-; The rest INCLUDING the leading '/', because that is what
-; SET_DEVICE_FULLPATH wants: a path relative to the mounted host's root.
-SS5:    lda     #PBPATH
-        jsr     FNWSEL
-        jsr     FNWRST
-SS6:    ldy     LBIDX
-        lda     (FNPTRL),y
-        beq     SS7
-        sta     FNRSEL+FH_PATHC
-        inc     LBIDX
-        lda     LBIDX
-        cmp     #SVCLI+SVCLIL
-        bcc     SS6
-SS7:    lda     #0
-        rts
-SSBAD:  lda     #$FF
-        rts
-
-
-; ---------------------------------------------------------------------------
-; HOSTUP -- put the room's host in a slot and mount it.
-;
-; THE LAST SLOT, ALWAYS, AND ALWAYS OVERWRITTEN. The other seven accumulate
-; whatever every other FujiNet client on the machine has left in them, so a
-; "does one of these already match?" test can be fooled by a leftover -- and
-; the last is the least likely to be something somebody wanted.
-HOSTUP: jsr     RDHOST
-        bne     HU9
-        jsr     WRHOST
-        bne     HU9
-        jsr     RDHOST          ; the reply window is stale after a write, and
-        bne     HU9             ;   nothing else would say so
-        lda     #NHOSTS-1
-        jsr     MHOST
-HU9:    rts
-
-; RDHOST -- READ_HOST_SLOTS. The reply stays in the window: eight names of
-; thirty-two bytes, 256 in all, which is slice 0 whole.
-RDHOST: lda     #FNDEVF
-        sta     FNDEV
-        lda     #FCRHST
-        sta     FNCMD
-        lda     #0
-        sta     FNNPR
-        jsr     FNBEG
-        jsr     FNGO
-        sta     LBERR
-        cmp     #FNEOK
-        bne     RDHE
-        jsr     FNACK
-        sta     LBERR
-        cmp     #FNEOK
-        beq     RDHOK
-RDHE:   lda     #5
-        sta     LBSTEP
-        lda     #$FF
-        rts
-RDHOK:  lda     #0
-        rts
-
-; WRHOST -- WRITE_HOST_SLOTS. All eight, 256 bytes, because there is no
-; single-slot write in the protocol.
-;
-; Seven are copied straight back out of the window READ_HOST_SLOTS just
-; filled, and the eighth is emitted by the CARTRIDGE out of PBHOST. Nothing is
-; buffered anywhere.
-WRHOST: lda     #FNDEVF
-        sta     FNDEV
-        lda     #FCWHST
-        sta     FNCMD
-        lda     #0
-        sta     FNNPR
-        jsr     FNBEG
-        jsr     FNPBEG
-
-        lda     #0
-        sta     LBIDX           ; the slot
-        ldx     #0              ; ...and its offset in the reply
-WRH1:   lda     LBIDX
-        cmp     #NHOSTS-1
-        beq     WRHNEW
-        ldy     #HOSTSLN        ; verbatim, NUL padding and all
-WRH2:   lda     FNRPLY,x
-        jsr     FNPCH
+        bne     JS2
         inx
-        dey
-        bne     WRH2
-        jmp     WRHNXT
-
-WRHNEW: lda     #PBHOST
-        jsr     FNWSEL
-        jsr     FNWRAW
-        lda     FNPCNT          ; the cartridge emitted these; count them, or
-        clc                     ;   the padding below is measured from the
-        adc     FNPLNL          ;   wrong place
-        sta     FNPCNT
-        lda     #HOSTSLN
+        inx
+        inx
+        bne     JS4             ; always
+JS2:    inx
+        cpx     #ICLI+ICLIL-3
+        bcc     JS1
+JS3:    ldx     #ICLI
+JS4:    stx     PHS
+JS5:    lda     FNRPLY,x        ; the host runs to the first '/'
+        beq     JBAD
+        cmp     #'/'
+        beq     JS6
+        inx
+        cpx     #ICLI+ICLIL
+        bcc     JS5
+        bcs     JBAD
+JS6:    stx     PPS
+        txa
         sec
-        sbc     FNPLNL
-        beq     WRH4            ; exactly full: nothing to pad
-        tay
-WRH3:   lda     #0
-        jsr     FNPCH
-        dey
-        bne     WRH3
-WRH4:   txa                     ; step over the slot that was replaced rather
-        clc                     ;   than copied
-        adc     #HOSTSLN
-        tax
+        sbc     PHS
+        beq     JBAD            ; no host
+        cmp     #HOSTSLN
+        bcs     JBAD            ; longer than a slot holds with its NUL
+        sta     PHLEN
+        lda     FNRPLY+1,x
+        bne     JSTAGE          ; and a file after the '/'
+JBAD:   lda     #HM_CLI
+        ldx     #0
+        jmp     HOLD
 
-WRHNXT: inc     LBIDX
-        lda     LBIDX
-        cmp     #NHOSTS
-        bcc     WRH1
+; 2. Stage all three, the host with its hash.
+JSTAGE: lda     #PBHOST
+        sta     FNRSEL+FH_PATHO
+        jsr     FNWRST
+        lda     #0
+        sta     PHASHL
+        sta     PHASHH
+        ldx     PHS
+JT1:    lda     FNRPLY,x
+        jsr     FNWCH           ; as it is spelled: C writes it as-is
+        jsr     HASH
+        inx
+        cpx     PPS
+        bne     JT1
 
-        jsr     FNPEND
-        jsr     FNGO
-        sta     LBERR
-        cmp     #FNEOK
-        bne     WRHE
-        jsr     FNACK
-        sta     LBERR
-        cmp     #FNEOK
-        beq     WRHOK
-WRHE:   lda     #5
-        sta     LBSTEP
-        lda     #$FF
-        rts
-WRHOK:  lda     #0
-        rts
+        lda     #PBBOOT         ; the path, '/' and all: SET_DEVICE_FULLPATH
+        sta     FNRSEL+FH_PATHO ;   wants it from the host's root
+        jsr     FNWRST
+        ldx     PPS
+JT2:    lda     FNRPLY,x
+        beq     JT3
+        jsr     FNWCH
+        inx
+        cpx     #ICLI+ICLIL
+        bcc     JT2
 
-; MHOST -- MOUNT_HOST(A).
-MHOST:  sta     LBTMP
-        lda     #FNDEVF
-        sta     FNDEV
-        lda     #FCMHST
-        sta     FNCMD
-        lda     #1
-        sta     FNNPR
-        jsr     FNBEG
-        lda     LBTMP
-        jsr     FNPB
-        jsr     FNGO
-        sta     LBERR
-        cmp     #FNEOK
-        bne     MHE
-        jsr     FNACK
-        sta     LBERR
-        cmp     #FNEOK
-        beq     MHOK
-MHE:    lda     #5
-        sta     LBSTEP
-        lda     #$FF
-        rts
-MHOK:   lda     #0
-        rts
+JT3:    lda     #PBNAME         ; the server url, counted as it goes
+        sta     FNRSEL+FH_PATHO
+        jsr     FNWRST
+        ldx     #IURL
+JT4:    lda     FNRPLY,x
+        beq     JT5
+        jsr     FNWCH
+        inx
+        cpx     #IURL+IURLL-1
+        bcc     JT4
+JT5:    stx     LBULEN          ; IURL is 0, so the index is the length
 
-; ---------------------------------------------------------------------------
-; AKPUT -- appkey(creator 1, app 1, key = the room's game_type) = its URL.
-;
-; THIS IS THE HANDOFF, and it is the whole reason the lobby exists: the client
-; this is about to boot reads that same slot under its OWN game_type and finds
-; out which server to talk to. There is no HTTP request for joining a room --
-; it is a local write and a reboot.
-;
-; BEST EFFORT. A game that cannot read its server back will say so far better
-; than this screen can, and refusing to boot over it would strand the player
-; on a list with nothing to do.
-AKPUT:  lda     #PBURL
-        jsr     FNWSEL          ; so FNPLNL is this buffer's length
+; 3. The handoff. Best effort, as in C: a game that cannot find its server
+;    says so better than this screen could, and refusing to boot over it
+;    would strand the player on a list with nothing to do.
         lda     LBGT
         ldx     #AKMWR
         jsr     AKOPEN
-        bne     AKP9
+        bne     JT6
         lda     #FNDEVF
         sta     FNDEV
-        lda     #FCAKWR
+        lda     #FNCAKWR
         sta     FNCMD
         lda     #1
         sta     FNNPR
         jsr     FNBEG
-        lda     FNPLNL
+        lda     LBULEN
         jsr     FNPB
-        lda     #PBURL
-        jsr     FNWSEL
-        jsr     FNWRAW
+        lda     #PBNAME
+        sta     FNRSEL+FH_PATHO
+        lda     #FP_TXRAW       ; the cart emits it: it never crosses the bus
+        sta     FNRSEL+FH_PATHO
         jsr     FNGO
         jsr     AKCLOSE
-AKP9:   lda     #0
+JT6:    jsr     NAMERD          ; and the name back into buffer 1
+
+; 4. A host slot. C reuses one that already names the host, case aside, and
+;    otherwise rewrites the last. The host is behind a write-only page, so it
+;    is its hash and length that are compared.
+        jsr     RDHOST
+        bne     JHOST
+        lda     #0
+        sta     PSLOT
+JH1:    jsr     SLOTHS
+        cmp     PHLEN
+        bne     JH2
+        lda     PSHL
+        cmp     PHASHL
+        bne     JH2
+        lda     PSHH
+        cmp     PHASHH
+        beq     JH3
+JH2:    inc     PSLOT
+        lda     PSLOT
+        cmp     #NHOSTS
+        bcc     JH1
+        jsr     WRHOST          ; none: the last slot names it now
+        bne     JHOST
+        lda     #NHOSTS-1
+        sta     PSLOT
+JH3:    lda     PSLOT
+        sta     CFHOST
+
+; 5. Mount the host, and hand over to the boot bank: buffer 0 holds the path.
+        jsr     MHOST
+        bne     JMNT
+        lda     #BT_GO
+        sta     CFSUB
+        lda     #BANKBOT
+        jmp     CFGOTO          ; does not return
+
+JHOST:  lda     #HM_HOST
+        ldx     CFERR
+        jmp     HOLD
+JMNT:   lda     #HM_MNT
+        ldx     CFERR
+
+; HOLD -- the list bank holds message A, with error X, then fetches again.
+HOLD:   sta     CFN
+        stx     CFERR
+        lda     #LE_HOLD
+        jmp     GOLIST
+
+; HASH -- fold A into PHASHL/H: rotate left one, then xor in the character,
+; lowercased, because C compares hosts with stricmp(). Keeps X and Y.
+HASH:   cmp     #'A'
+        bcc     HA1
+        cmp     #'Z'+1
+        bcs     HA1
+        ora     #$20
+HA1:    sta     PTMP
+        lda     PHASHH
+        asl     a               ; bit 15 into the carry...
+        rol     PHASHL          ; ...and round into bit 0
+        rol     PHASHH
+        lda     PHASHL
+        eor     PTMP
+        sta     PHASHL
         rts
 
-AKOPEN: sta     LBIDX
-        stx     LBTMP
+; SLOTHS -- hash slot PSLOT's name into PSHL/H; A = its length.
+SLOTHS: lda     PHASHL          ; HASH works on PHASH: park the host's
+        pha
+        lda     PHASHH
+        pha
+        lda     #0
+        sta     PHASHL
+        sta     PHASHH
+        lda     PSLOT
+        asl     a
+        asl     a
+        asl     a
+        asl     a
+        asl     a               ; * HOSTSLN
+        tax
+        ldy     #0
+SH1:    lda     FNRPLY,x
+        beq     SH2
+        jsr     HASH
+        inx
+        iny
+        cpy     #HOSTSLN
+        bcc     SH1
+SH2:    lda     PHASHL
+        sta     PSHL
+        lda     PHASHH
+        sta     PSHH
+        pla
+        sta     PHASHH
+        pla
+        sta     PHASHL
+        tya
+        rts
+
+; ---------------------------------------------------------------------------
+; NAMERD -- the username appkey into buffer 1 and its length into LBNLEN.
+; Z set if there is one. Buffer 1 is emptied either way first, so a failed
+; read leaves a blank name rather than whatever it held.
+NAMERD: lda     #PBNAME
+        sta     FNRSEL+FH_PATHO
+        jsr     FNWRST
+        lda     #0
+        sta     LBNLEN
+        lda     #AKKEY
+        ldx     #AKMRD
+        jsr     AKOPEN
+        bne     NRBAD
         lda     #FNDEVF
         sta     FNDEV
-        lda     #FCAKOPN
+        lda     #FNCAKRD
+        sta     FNCMD
+        lda     #0
+        sta     FNNPR
+        jsr     FNBEG
+        jsr     AKGO
+        bne     NRBAD
+        ; The reply is a length word, then the value. C takes any nonzero
+        ; strlen() as a name; a NUL inside it ends it, as strlen() would.
+        lda     FNRPLY+1
+        bne     NRBAD           ; longer than an appkey can be
+        ldx     #2
+        ldy     FNRPLY
+        beq     NRBAD
+NR1:    lda     FNRPLY,x
+        beq     NR2
+        jsr     FNWCH
+        inx
+        dey
+        bne     NR1
+NR2:    dex
+        dex
+        stx     LBNLEN
+        jsr     AKCLOSE
+        lda     LBNLEN
+        beq     NRNONE
+        lda     #0
+        rts
+NRBAD:  jsr     AKCLOSE
+NRNONE: lda     #$FF
+        rts
+
+; NAMEWR -- buffer 1, LBNLEN long, into the username appkey. Best effort.
+NAMEWR: lda     #AKKEY
+        ldx     #AKMWR
+        jsr     AKOPEN
+        bne     NW9
+        lda     #FNDEVF
+        sta     FNDEV
+        lda     #FNCAKWR
+        sta     FNCMD
+        lda     #1
+        sta     FNNPR
+        jsr     FNBEG
+        lda     LBNLEN
+        jsr     FNPB
+        lda     #PBNAME
+        sta     FNRSEL+FH_PATHO
+        lda     #FP_TXRAW
+        sta     FNRSEL+FH_PATHO
+        jsr     FNGO
+        jsr     AKCLOSE
+NW9:    rts
+
+; AKOPEN -- open appkey (AKCREAT, AKAPP) key A, mode X. 0 if it took.
+;
+; THE PAYLOAD IS SIX BYTES AND THE SIXTH IS RESERVED. Sending five leaves the
+; firmware's transaction_get() blocked waiting for a byte that never arrives,
+; which reads back as a timeout rather than a protocol error.
+AKOPEN: sta     PTMP
+        txa
+        pha
+        lda     #FNDEVF
+        sta     FNDEV
+        lda     #FNCAKOP
         sta     FNCMD
         lda     #0
         sta     FNNPR
@@ -420,39 +423,94 @@ AKOPEN: sta     LBIDX
         sta     FNTX            ; creator, high
         lda     #AKAPP
         sta     FNTX
-        lda     LBIDX
+        lda     PTMP
         sta     FNTX
-        lda     LBTMP
-        sta     FNTX
+        pla
+        sta     FNTX            ; the mode
         lda     #0
-        sta     FNTX            ; the reserved SIXTH byte: five leaves the
-                                ;   firmware waiting for one that never comes,
-                                ;   and that reads back as a timeout
-        jsr     FNGO
-        cmp     #FNEOK
-        bne     AKO9
+        sta     FNTX            ; reserved, and not optional
+        ; fall into AKGO
+
+; AKGO -- launch and judge: 0 (Z set) if it completed and was ACKed.
+AKGO:   jsr     FNGO
+        bne     AKG9
         jsr     FNACK
-AKO9:   rts
+AKG9:   cmp     #0
+        rts
 
 AKCLOSE: lda    #FNDEVF
         sta     FNDEV
-        lda     #FCAKCLS
+        lda     #FNCAKCL
         sta     FNCMD
         lda     #0
         sta     FNNPR
         jsr     FNBEG
-        jsr     FNGO
-        lda     #0
-        rts
+        jmp     FNGO            ; a close that failed is not worth a screen
 
 ; ---------------------------------------------------------------------------
-        INCLUDE "lblib.inc"
-        INCLUDE "state.inc"
-        INCLUDE "net.inc"
-        INCLUDE "url.inc"
-        INCLUDE "lbdisp.inc"
+; RDHOST -- READ_HOST_SLOTS: eight names of 32 bytes, 256 in all, the first
+; half of the window. 0 (Z set) on success.
+RDHOST: lda     #FNDEVF
+        sta     FNDEV
+        lda     #FNCRHST
+        sta     FNCMD
+        lda     #0
+        sta     FNNPR
+        jsr     FNBEG
+        jmp     FINISH
 
-SJOIN:  DB      "JOINING",0
-SERR:   DB      "ERR ",0
+; WRHOST -- WRITE_HOST_SLOTS with the last slot replaced by the host. All
+; eight, 256 bytes, because there is no single-slot write: seven straight back
+; out of the window READ_HOST_SLOTS filled, and the eighth emitted by the
+; cartridge out of buffer 3, then padded by the length counted on the way in.
+WRHOST: lda     #FNDEVF
+        sta     FNDEV
+        lda     #FNCWHST
+        sta     FNCMD
+        lda     #0
+        sta     FNNPR
+        jsr     FNBEG
+        ldx     #0
+WRH1:   lda     FNRPLY,x
+        sta     FNTX
+        inx
+        cpx     #(NHOSTS-1)*HOSTSLN
+        bne     WRH1
+        lda     #PBHOST
+        sta     FNRSEL+FH_PATHO
+        lda     #FP_TXRAW
+        sta     FNRSEL+FH_PATHO
+        lda     #HOSTSLN
+        sec
+        sbc     PHLEN
+        tay                     ; at least 1: the host is under HOSTSLN
+        lda     #0
+WRH2:   sta     FNTX
+        dey
+        bne     WRH2
+        ; fall into FINISH
+
+; FINISH -- launch and judge; CFERR is the failure. 0 (Z set) on success.
+FINISH: jsr     FNGO
+        sta     CFERR
+        bne     FIN9
+        jsr     FNACK
+        sta     CFERR
+FIN9:   lda     CFERR
+        rts
+
+; MHOST -- MOUNT_HOST(CFHOST).
+MHOST:  lda     #FNDEVF
+        sta     FNDEV
+        lda     #FNCMHST
+        sta     FNCMD
+        lda     #1
+        sta     FNNPR
+        jsr     FNBEG
+        lda     CFHOST
+        jsr     FNPB
+        jmp     FINISH
+
+        INCLUDE "fujilib.inc"
 
         END

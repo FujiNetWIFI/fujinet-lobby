@@ -1,156 +1,159 @@
 #!/usr/bin/env bash
-# build.sh -- assemble the Atari 2600 FujiNet Lobby.
+# build.sh -- assemble the FujiNet Game Lobby for the Atari 2600.
 #
-#   ./build.sh            the client:  build/lobby.bin
-#   ./build.sh layout     the screen with no network: build/layout.bin
+#   ./build.sh            build/lobby.bin, 16384 bytes
 #
-# The client is (N+1) x 2048 bytes: N 2K banks then the 2K fixed half, which
-# is the layout vcs_set_image() expects. MAME's
-# vcs_cart_slot_device::call_load() accepts only 4096/8192/16384/32768, so N
-# is 1, 3, 7 or 15 and nothing between.
+# Macroassembler AS (asl and p2bin, on PATH or in ~/asl), the same assembler
+# 2600 CONFIG and the Channel F, Arcadia and Odyssey 2 ports use.
 #
-# Each bank carries its OWN copy of lblib and lbdisp: the high 2K of the
-# window is the cartridge's mailbox in its entirety, so there is no fixed code
-# region to share one from -- only the 220-byte tail, and the transport
-# already fills it.
-#
-# The "FUJI" claim is stamped into the fixed half. Without it the cartridge
-# treats the image as a game and the mailbox goes dead the moment it boots --
-# which is exactly what has to happen for the game this lobby boots, and
-# exactly what must not happen to the lobby itself.
+# THE IMAGE IS N BANKS OF 2K THEN THE FIXED HALF, in that order, because that
+# is what vcs_set_image() expects. (N+1)*2048 must land on MAME's
+# vcs_cart_slot_device::call_load() whitelist, so N is one of 1, 3, 7 or 15.
 #
 # Env:
-#   ENDPOINT=...       the lobby server (default https://lobby.fujinet.online/)
-#   PLATFORM=...       the platform tag (default a2600)
-#   FN2600=...         the cartridge tree
+#   ENDPOINT=...      the lobby's /games   (https://lobby.fujinet.online/games)
+#   QA_ENDPOINT=...   QA mode's /games     (https://qalobby.fujinet.online/games)
+#   PLATFORM=...      the platform tag     (a2600)
+#   FN2600=...        the cartridge tree, for the equate check (optional)
+#   MONO=1            every row white, for emu's raster check
 set -euo pipefail
 cd "$(dirname "$0")"
 
-FN2600="${FN2600:-$HOME/Workspace/fujinet-firmware/pico/atari-2600}"
-
-if command -v asl >/dev/null 2>&1; then
-    AS=asl P2BIN=p2bin
-elif [ -x "$HOME/asl/asl" ]; then
-    AS="$HOME/asl/asl" P2BIN="$HOME/asl/p2bin"
-else
-    echo "build.sh: no Macroassembler AS found (tried PATH and ~/asl)" >&2
-    exit 1
+ASL="${ASL:-}"
+P2BIN="${P2BIN:-}"
+if [ -z "$ASL" ]; then
+    if command -v asl >/dev/null 2>&1; then
+        ASL=asl P2BIN=p2bin
+    elif [ -x "$HOME/asl/asl" ]; then
+        ASL="$HOME/asl/asl" P2BIN="$HOME/asl/p2bin"
+    else
+        echo "build.sh: no Macroassembler AS found (tried PATH and ~/asl)" >&2
+        exit 1
+    fi
 fi
+
+FN2600="${FN2600:-$HOME/Workspace/fujinet-firmware/pico/atari-2600}"
+ENDPOINT="${ENDPOINT:-https://lobby.fujinet.online/games}"
+QA_ENDPOINT="${QA_ENDPOINT:-https://qalobby.fujinet.online/games}"
+PLATFORM="${PLATFORM:-a2600}"
+
+die() { echo "build.sh: $*" >&2; exit 1; }
 
 mkdir -p build
 
-# The equates are hand-mirrored from the firmware header, so check them BEFORE
-# assembling anything: a drifted address assembles cleanly, runs, draws a
-# screen, and silently talks to a page that decodes nothing.
+# The equates are hand-mirrored from the firmware header. Check them BEFORE
+# assembling anything: a drifted address assembles cleanly, runs, and silently
+# talks to a page that decodes nothing. The tree is optional, so CI can build
+# without it; tools/checkdefs.py is a copy of the cartridge's own.
 #
-# The blit and path equates go through --extra rather than that tool's shared
-# table: a name listed there and missing from a client's .inc is a failure, so
-# the table can only hold what EVERY client has.
-#
-# The FUJI device's command bytes are deliberately NOT in this list. They are
-# command ids and live in the firmware's fujiCommandID.h, not in the mailbox
-# header -- checkdefs only knows the one file, and listing a name it cannot
-# find would fail the build for the wrong reason.
+# --extra names what this client uses beyond the table every client shares.
+EXTRA="FNPLNL=FN_B_PATHLEN,FNBLTG=FN_B_BLITGEN,FNTAIL=FN_FIXED_TAIL"
+EXTRA+=",FP_TXRAW=FN_PATH_TXRAW,FP_POPCH=FN_PATH_POPCH,FP_CMIT=FN_PATH_COMMIT"
+EXTRA+=",FP_SEED=FN_PATH_SEED,FPSCRAT=FN_PATH_SCRATCH"
+EXTRA+=",FP_SEL0=FN_PATH_SEL0,FP_SEL1=FN_PATH_SEL1,FP_SEL2=FN_PATH_SEL2"
+EXTRA+=",FP_SEL3=FN_PATH_SEL3,FH_BLTSL=FN_HOT_BLIT_SL,FH_BLTSH=FN_HOT_BLIT_SH"
+EXTRA+=",FH_BLTDL=FN_HOT_BLIT_DL,FH_BLTDH=FN_HOT_BLIT_DH"
+EXTRA+=",FH_BLTCN=FN_HOT_BLIT_CNT,FH_BLTGO=FN_HOT_BLIT_GO,FB_RAW=FN_BLIT_RAW"
+EXTRA+=",FB_TEXT=FN_BLIT_TEXT,FB_PATH=FN_BLIT_PATH,FB_TCELL=FN_BLIT_TCELL"
+EXTRA+=",FNTCOL=FN_T_COLS,FNTROW=FN_T_ROWS"
 if [ -f "$FN2600/firmware/include/fuji_mailbox.h" ]; then
-    python3 "$FN2600/tools/checkdefs.py" \
-        "$FN2600/firmware/include/fuji_mailbox.h" src/fujinet.inc \
-        --extra "FB_TEXT=FN_BLIT_TEXT,FB_PATH=FN_BLIT_PATH,FB_TCELL=FN_BLIT_TCELL,FH_BSL=FN_HOT_BLIT_SL,FH_BSH=FN_HOT_BLIT_SH,FH_BDL=FN_HOT_BLIT_DL,FH_BDH=FN_HOT_BLIT_DH,FH_BCNT=FN_HOT_BLIT_CNT,FH_BGO=FN_HOT_BLIT_GO,FP_POPCH=FN_PATH_POPCH,FP_SEL0=FN_PATH_SEL0,FP_SEL1=FN_PATH_SEL1,FP_SEL2=FN_PATH_SEL2,FP_SEL3=FN_PATH_SEL3,FP_SEED=FN_PATH_SEED,FP_COMMIT=FN_PATH_COMMIT,FNTROW=FN_T_ROWS,FNTCLH=FN_T_CELL_H"
+    python3 tools/checkdefs.py "$FN2600/firmware/include/fuji_mailbox.h" \
+        src/fujinet.inc --extra "$EXTRA"
 else
     echo "build.sh: no fuji_mailbox.h at $FN2600 -- skipping the equate check" >&2
 fi
 
-# Regenerated every run, so a stale value cannot survive an environment
-# change.
-#
-# NOTE THE ABSENT &appkey=. The server orders by game name ONLY when the
-# request does not carry one: server/tx.go swaps to "ORDER BY Status,
-# Lastping" the moment an appkey is supplied, and the whole header-on-change
-# rendering collapses into noise. There is no filter this client wants badly
-# enough to pay that.
+# The endpoints, regenerated every run so a stale one cannot survive an
+# environment change. A trailing '/' is dropped: the client appends "/<type>".
+for v in "$ENDPOINT" "$QA_ENDPOINT" "$PLATFORM"; do
+    case "$v" in *\"*|*\\*) die "no quotes or backslashes in an endpoint: $v" ;; esac
+done
 {
     echo "; generated by build.sh -- do not edit"
-    printf 'UENDPT: DB      "%s"\n' \
-        "${ENDPOINT:-https://lobby.fujinet.online/}"
-    echo "        DB      0"
-    printf 'UPLATF: DB      "%s"\n' "${PLATFORM:-a2600}"
-    echo "        DB      0"
+    printf 'UEP:    DB      "%s",0\n' "${ENDPOINT%/}"
+    printf 'UEPQA:  DB      "%s",0\n' "${QA_ENDPOINT%/}"
+    printf 'UQRY:   DB      "?bin=1&platform=%s",0\n' "$PLATFORM"
 } > build/lobbyurl.inc
 
-# p2bin ALWAYS emits its full -r range, so an over-long bank is truncated in
-# SILENCE: the image builds, the size is right, checkrom passes, and the
-# instructions past $17FF are simply gone -- and the next bank's bytes are
-# what a jump into them finds. The assembler's own listing is the only thing
-# that knows, so the build asks it.
-bankfits() {
-    python3 tools/checkbanks.py "build/$1.lst" "$2" "$1"
+BANKS=(lblist lbfetch lbprep edit boot menu)
+TAIL=lbtail
+TROWS=21
+
+# p2bin prints "(N Bytes)" -- the span it actually transferred out of the .p.
+emitted() {
+    "$P2BIN" "$1" "$2" -r "$3" -l 0 2>&1 \
+        | sed -n 's/.*(\([0-9][0-9]*\) Bytes).*/\1/p' | head -1
 }
 
-assemble() {
-    local b=$1
-    ( cd src && "$AS" -q -L -i . "$b.asm" )
-    mv "src/$b.p" "build/$b.p"
-    mv -f "src/$b.lst" "build/$b.lst" 2>/dev/null || true
+DEFS=()
+[ -n "${MONO:-}" ] && DEFS=(-D MONO)
+
+asm() {
+    ( cd src && "$ASL" -q -L -i ../build ${DEFS[@]+"${DEFS[@]}"} "$1.asm" )
+    mv "src/$1.p" "build/$1.p"
+    mv -f "src/$1.lst" "build/$1.lst" 2>/dev/null || true
 }
 
-stampclaim() {
-    # The fixed half is the LAST 2K, so the claim's offset is a function of
-    # the image size and cannot live in the source:
-    #   (size - 2048) + (FN_R_CLAIM - $1800)
-    local f=$1 size
-    size=$(stat -c%s "$f")
-    printf 'FUJI' | dd of="$f" bs=1 \
-        seek=$((size - 0x800 + 0x0710)) conv=notrunc status=none
-    echo "$f: $size bytes"
+# A bank that grows past $17FF is SILENTLY TRUNCATED by p2bin -r, and the
+# client then jumps into whatever the next bank has at that offset. Ask how
+# many bytes landed in the half that belongs to the mailbox: none, or fail.
+assert_fits() {
+    local spill
+    spill=$(emitted "build/$1.p" "build/$1.spill" '$1800-$1FFF')
+    rm -f "build/$1.spill"
+    [ "${spill:-0}" -eq 0 ] \
+        || die "bank '$1' puts $spill byte(s) past \$17FF -- p2bin would truncate it"
 }
 
-# ---------------- the layout ROM: one flat 4K image ----------------
-if [ "${1:-}" = "layout" ]; then
-    assemble layout
-    bankfits layout $((0x1800))
-    "$P2BIN" build/layout.p build/layout.bin -r '$1000-$1FFF' -l 0
-    rm -f build/layout.p
-    stampclaim build/layout.bin
-    python3 "$FN2600/tools/checkrom.py" build/layout.bin
-    exit 0
-fi
-
-# ---------------- the client: the banks and the fixed half ----------------
-BANKS="lblist lbfetch lbname lbprep lbboot lbchat"
-
-# THE TAIL IS ASSEMBLED FIRST, and not as tidiness: it holds the shared
-# transport, and the banks reach it through build/tail.inc, which is generated
-# from the addresses the tail actually assembled to. Nothing keeps a list of
-# those by hand, because a hand-kept list of addresses goes stale in silence
-# the moment a byte is added to any routine above them.
-assemble lbtail
-python3 tools/mktail.py build/lbtail.lst \
-    FNRW,FNARM,FNCHK,FNBEG,FNPB,FNPW,FNGO,FNACK,\
-FNROWA,FNCHR,FNENDR > build/tail.inc
-tail -1 build/tail.inc | sed 's/^; */  tail: /'
+# checkrom scans every bank as code, and a row colour table is not: $1E,$9C,
+# $1E -- gold, light blue, gold -- reads as ASL $1E9C,X, an RMW on the TX page.
+# Each bank's RCOLTB is passed as data, at the address its own listing gives.
+rcoltb() {
+    sed -n 's/.* RCOLTB *: *\([0-9A-F]*\) C .*/\1/p' "build/$1.lst" | head -1
+}
 
 parts=()
-for b in $BANKS; do
-    assemble "$b"
-    bankfits "$b" $((0x1800))
-    "$P2BIN" "build/$b.p" "build/$b.bin" -r '$1000-$17FF' -l 0
-    rm -f "build/$b.p"
+data=()
+bank=0
+for b in "${BANKS[@]}"; do
+    asm "$b"
+    emitted "build/$b.p" "build/$b.bin" '$1000-$17FF' >/dev/null
+    assert_fits "$b"
+    # The real headroom, from the listing: p2bin's count leaves out DS gaps.
+    python3 tools/checkbanks.py "build/$b.lst" 0x1800 "$b"
+    rc=$(rcoltb "$b")
+    [ -n "$rc" ] && data+=(--data "$bank:\$$rc-\$$(printf '%04X' $((0x$rc + TROWS - 1)))")
+    bank=$((bank + 1))
     parts+=("build/$b.bin")
+    rm -f "build/$b.p"
 done
 
-"$P2BIN" build/lbtail.p build/lbtail.bin -r '$1800-$1FFF' -l 0
-rm -f build/lbtail.p
+# Pad up to the next whitelisted bank count with all-$FF filler.
+n=${#parts[@]}
+for want in 1 3 7 15; do
+    if [ "$n" -le "$want" ]; then target=$want; break; fi
+done
+[ -n "${target:-}" ] || die "too many banks: $n (the largest whitelisted image is 15 + tail)"
+if [ "$n" -lt "$target" ]; then
+    head -c 2048 /dev/zero | tr '\0' '\377' > build/filler.bin
+    while [ "$n" -lt "$target" ]; do parts+=(build/filler.bin); n=$((n + 1)); done
+fi
 
-# The spare bank. An image has to be one of four sizes and 16K is the one that
-# fits six banks, so one exists whether or not it is wanted -- and it holds a
-# stub back to bank 0, so a stray switch lands somewhere sensible rather than
-# in a page of BRK.
-assemble lbspare
-bankfits lbspare $((0x1800))
-"$P2BIN" build/lbspare.p build/lbspare.bin -r '$1000-$17FF' -l 0
-rm -f build/lbspare.p
+asm "$TAIL"
+emitted "build/$TAIL.p" build/fixedhalf.bin '$1800-$1FFF' >/dev/null
+rm -f "build/$TAIL.p"
 
-cat "${parts[@]}" build/lbspare.bin build/lbtail.bin > build/lobby.bin
-rm -f "${parts[@]}" build/lbspare.bin build/lbtail.bin
+cat "${parts[@]}" build/fixedhalf.bin > build/lobby.bin
+rm -f build/filler.bin build/fixedhalf.bin
+for b in "${BANKS[@]}"; do rm -f "build/$b.bin"; done
 
-stampclaim build/lobby.bin
-python3 "$FN2600/tools/checkrom.py" build/lobby.bin
+# The claim. An image carrying "FUJI" at FN_R_CLAIM promises the mailbox pages
+# are not its own code, so the cartridge keeps decoding after it boots -- which
+# is exactly what must happen to the lobby and must not to the game it boots.
+# The fixed half is the LAST 2K, so the offset is a function of the size.
+size=$(stat -c%s build/lobby.bin)
+printf 'FUJI' | dd of=build/lobby.bin bs=1 seek=$(( size - 0x800 + 0x0710 )) \
+    conv=notrunc status=none
+
+python3 tools/checkrom.py ${data[@]+"${data[@]}"} build/lobby.bin
+echo "build/lobby.bin: $size bytes"

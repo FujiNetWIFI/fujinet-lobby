@@ -1,367 +1,522 @@
-; lbfetch.asm -- bank 1: the page and the page count.
+; lbfetch.asm -- lobby bank 1: every request to the lobby server.
 ;
-; THIS BANK COMPOSES THE WHOLE LIST, and bank 0 composes none of it. That is
-; not a division of labour, it is forced: a page is up to 1935 bytes against a
-; 512-byte reply window, so records arrive two at a time and each pair is
-; repainted by the next READ. A record can only be rendered while it is in the
-; window, so the renderer has to be in the bank that reads -- and once it is,
-; leaving bank 0 with nothing to compose turns a cursor move into four
-; zero-page stores.
+; Three requests, the C client's three (clients/src/main.c):
 ;
-; It also carries no APPVBL worth the name. Every frame it draws is drawn from
-; inside a transaction, and acting on input there would re-enter the settle
-; loop through itself. DFRAME still SCANS the input and ORs it into LBINP --
-; that is the whole point of scanning in DFRAME rather than in the hook -- so
-; a press made while a page is loading is still there when bank 0 comes back.
+;   games    N:<ep>?bin=1&platform=a2600&pagesize=14&page=P
+;   tables   N:<ep>/<game_type>?bin=1&platform=a2600&pagesize=14&page=P
+;   join     N:<ep>/<game_type>/<id>?bin=1&platform=a2600
+;
+; A list reply is [count][0][0] then count records of 19 (a game) or 36 bytes
+; (a table), and a page of fourteen tables is 507 bytes: the whole page lands
+; in ONE 512-byte reply slice and stays there, so the list bank draws it, moves
+; its cursor and picks from it without another round trip. The join reply is
+; two 65-byte urls and no header at all.
+;
+; THE ROUND TRIP RUNS A STEP A FRAME. Each transaction is launched with FNSEND
+; and judged on a later frame, so the screen stays up -- the old list, and
+; "GET GAMES.." on the status row -- instead of going dark for the second or
+; two an HTTPS request takes. Nothing here may compose a row or write a
+; register while a transaction is out: the cart drops the writes, and defers
+; the rows until it is idle.
+;
+; The N: rules every port in the family learned somewhere and none of which
+; is optional:
+;  * The CLOSE comes at the START of a request, never after the READ: every
+;    transaction repaints the whole reply window, and the list is read from it.
+;  * The HTTP GET happens on the first STATUS, and the fourth STATUS byte is
+;    the only place its failure shows. The server 404s an EMPTY page.
+;  * Read exact counts: STATUS until that many bytes are waiting, then READ
+;    exactly that many. Unsigned compares through the carry, never the sign.
+;
+; Failing a list request is retried once, as C's refresh_list() does, going
+; back to page 0 if the request itself failed: paging past the last page is
+; a 404, and that is how the list wraps.
 
         CPU     6502
         INCLUDE "vcs.inc"
 
-PAD3    EQU     $81             ; the display kernel's 3-cycle pad target
-SAVSP   EQU     $82
-
-; The title literal's width, needed by FETITLE to right-flush the page
-; counter. Up here with the equates rather than beside the string it measures:
-; AS resolves a forward-referenced symbol in an expression on its second pass,
-; and a first-pass guess of zero is a phase error rather than a build failure.
-STITLEL EQU     5
+FNLSEND EQU     1               ; launched, then watched a frame at a time
+FNLTX   EQU     1
 
         INCLUDE "fujinet.inc"
         INCLUDE "lbdefs.inc"
-        INCLUDE "../build/tail.inc"
+
+; Scratch, this bank's only.
+FREQ    EQU     LBP0            ; FT_LIST or FT_INST
+FSTATE  EQU     LBP1            ; FS_* below
+FWANTL  EQU     LBP2            ; the bytes the next READ asks for
+FWANTH  EQU     LBP3
+FTRIES  EQU     LBP4            ; STATUS polls left
+FDECH   EQU     LBP5            ; UDEC's hundreds
+FDECU   EQU     LBP6            ; ...and units
+FDOGL   EQU     LBQ0            ; frames left for this transaction's answer
+FDOGH   EQU     LBQ1
+FPHASE  EQU     LBQ2            ; bit 0: the records, not the header;
+                                ;   bit 7: this request has been retried
+
+FS_CLOSE EQU    0               ; launch CLOSE
+FS_OPEN EQU     1               ; CLOSE answered: launch OPEN
+FS_OPND EQU     2               ; OPEN answered: launch STATUS
+FS_STAT EQU     3               ; STATUS answered: READ, or wait and poll
+FS_DLAY EQU     4               ; between polls
+FS_READ EQU     5               ; READ answered
+
+NSTRIES EQU     40              ; STATUS polls before giving up...
+NSDELAY EQU     3               ; ...this many frames apart: two seconds
+FWAITS  EQU     12              ; seconds to wait for any one answer: past the
+                                ;   cart's own budget, so its error shows
 
         ORG     $1000
 
-START:  jsr     FETCH
-; The page count is one extra round trip whose body is never read, so it is
-; only ever taken when it is not already known: a cold start or a refresh
-; clears LBPAGES, a page turn does not.
-        lda     LBPAGES
-        bne     STDONE
-        jsr     COUNT
-        jsr     FETITLE         ; the title was drawn before the count landed
-STDONE: lda     #ENLIST
-        sta     LBENT
-        lda     #BANKLST
-        jmp     LBGOTO
+; The display kernel first, at the same address in every bank: its timing is
+; cycle-exact, and a branch that crosses a page costs a cycle.
+        jmp     START
+        INCLUDE "fujidisp.inc"
 
-; ---------------------------------------------------------------------------
-; APPVBL -- nothing. See the file header: this bank must not act on input.
-APPVBL: rts
-
-; ---------------------------------------------------------------------------
-; FETCH -- one page of the list, rendered as it arrives.
-FETCH:  lda     #RTITLE         ; the name and hint rows belong to bank 0 and
-        ldx     #RLISTN         ;   are left alone: their text cannot be
-        jsr     FNCLSR          ;   recomposed from here
-        ldx     #RTITLE
-        lda     #CLCHROM
-        sta     LBCLS,x
-        ldx     #(SLOAD)&$FF
-        ldy     #(SLOAD)>>8
-        jsr     FNSETP
-        lda     #RTITLE
-        jsr     FNSTRA
-
+START:  lda     #2
+        sta     VBLANK
+        lda     CFSUB
+        sta     FREQ
         lda     #0
-        sta     LBCNT
-        sta     LBGOT
-        sta     LBFULL
-        lda     #RLIST0
-        sta     LBROWS
+        sta     FPHASE
 
-        lda     #RQPAGE
-        sta     LBREQ
-        jsr     NCLOSE          ; the PREVIOUS request's connection
-        jsr     NOPEN
-        beq     FE0
-        jmp     FEFAIL
-; The three-byte header is read by itself, so it never displaces the records
-; the way it would if it shared a read with them.
-FE0:    lda     #LBHDRL
-        ldx     #0
-        jsr     NCHUNK
-        beq     FE1
-        jmp     FEFAIL
-FE1:    lda     FNRPLY+LBHCNT
-        beq     FEEMPTY
-        cmp     #LBPGSZ
-        bcc     FE2
-        lda     #LBPGSZ         ; never render more than a page, whatever the
-        sta     LBCNT           ;   server felt like sending
-        lda     #1
-        sta     LBFULL          ; it filled the ask, so there may be another
-        jmp     FELOOP
-FE2:    sta     LBCNT
+        ; What is being fetched, on the status row. The list above it stays
+        ; as it was: the planes are the cart's and outlive the bank switch.
+        ldx     FREQ
+        bne     ST1             ; FT_INST
+        lda     CFFLAG
+        and     #LBF_GAME
+        beq     ST2
+        inx                     ; tables
+ST1:    inx
+ST2:    lda     SGETL,x
+        sta     FNPTRL
+        lda     SGETH,x
+        sta     FNPTRH
+        lda     #LSTAT
+        jsr     FNRSTR
 
-; ---- the chunk loop ----
-FELOOP: lda     LBCNT
-        sec
-        sbc     LBGOT
-        beq     FEDONE
-        cmp     #SVPERRD
-        bcc     FE3
-        lda     #SVPERRD
-FE3:    sta     LBCHUNK
-        cmp     #2
-        beq     FE4
-        lda     #(SVSTRID)&$FF
-        ldx     #(SVSTRID)>>8
-; JMP, not a branch. `ldx #0` SETS Z, so a `bne` here -- taken on the theory
-; that 215 has a nonzero low byte -- reads the flags of the wrong instruction
-; and falls straight through into the two-record case. The last chunk of a
-; page is one record, and it then waited for 430 bytes that were never coming:
-; nine rooms fetched, eight drawn, and an error line under them.
-        jmp     FE5
-FE4:    lda     #(2*SVSTRID)&$FF
-        ldx     #(2*SVSTRID)>>8
-FE5:    jsr     NCHUNK
-        beq     FE6
-        jmp     FEFAIL
+        jsr     FBEGIN
+        lda     #0
+        sta     VBLANK
+        jsr     DINIT
+        jmp     DLOOP
 
-; How much of the ask actually landed? A short read is not an error -- it is
-; how the page ends when the server had fewer rooms than it said -- but a
-; PARTIAL record is not renderable, so only whole ones count.
-FE6:    jsr     FERECS
-        cmp     LBCHUNK
-        bcs     FE7
-        sta     LBCHUNK
-        beq     FEDONE
-FE7:    lda     #0
-        sta     LBCHI
-FEREC:  lda     LBCHI
-        jsr     LBRPTR
-        jsr     FEROW
-        inc     LBGOT
-        inc     LBCHI
-        lda     LBCHI
-        cmp     LBCHUNK
-        bne     FEREC
-        jmp     FELOOP
-
-FEDONE: lda     LBGOT
-        sta     LBCNT           ; what actually drew is what the cursor may
-        beq     FEEMPTY         ;   move through
-        jmp     FETITLE
-
-FEEMPTY: lda    #0
-        sta     LBCNT
-        ldx     #(SNONE)&$FF
-        ldy     #(SNONE)>>8
-        jsr     FNSETP
-        lda     #RLIST0
-        jsr     FNSTRA
-        jmp     FETITLE
-
-; A failure leaves whatever rendered on screen and says where it stopped. The
-; error code is the server's or the cartridge's, never this client's opinion
-; of it.
-FEFAIL: lda     #0
-        sta     LBCNT
-        lda     #RTITLE         ; the TITLE row, not a list row and above all
-        jsr     FNROWA          ;   not the name row: bank 0 owns that one and
-                                ;   nothing here could put it back
-        ldx     #(SERR)&$FF
-        ldy     #(SERR)>>8
-        jsr     FNSETP
-        jsr     FNSTRC
-        lda     LBSTEP
-        jsr     LBDEC2
-        lda     #' '
-        sta     FNRSEL+FH_TCHR
-        lda     LBERR
-        jsr     FNHEX
-        jmp     FNENDR          ; and NOT on to FETITLE, which would paint the
-                                ;   page counter straight over this
-
-; ---------------------------------------------------------------------------
-; FEROW -- render the record at FNPTRL/H: a game header if the game changed,
-; then its room row.
-;
-; The new hash goes on the STACK rather than into a zero-page cell, because
-; everything between computing it and storing it calls LBFLD, and LBFLD
-; borrows LBIDX and LBTMP to walk a field.
-FEROW:  jsr     LBGHASH         ; A = the low half, LBTMP the high
-        ldx     #1              ; assume the game changed
-        ldy     LBGOT
-        beq     FEH1            ; the first record of a page always gets one,
-                                ;   and LBGOT being zero is what says so --
-                                ;   no separate "have we seen one yet" flag
-        cmp     LBGS0
-        bne     FEH1
-        ldy     LBTMP
-        cpy     LBGS1
-        bne     FEH1
-        ldx     #0
-FEH1:   pha                     ; the new hash, low
-        lda     LBTMP
-        pha                     ; ...and high
-        txa
-        pha                     ; ...and whether a header is wanted
-
-        pla
-        beq     FEROOM
-        lda     LBROWS
-        jsr     FNROWA
-        lda     #SVGAME
-        ldx     #FNTCOL
-        jsr     LBFLD
-        jsr     FNENDR
-        ldx     LBROWS
-        lda     #CLHDR
-        sta     LBCLS,x
-        inc     LBROWS
-
-FEROOM: lda     LBROWS
-        jsr     FNROWA
-        lda     #SVROOM
-        ldx     #RMNAMEW
-        jsr     LBFLD
-        jsr     FECNT
-        jsr     FNENDR
-        ldx     LBROWS
-        lda     #CLROOM
-        sta     LBCLS,x
-        inc     LBROWS
-
-        pla
-        sta     LBGS1
-        pla
-        sta     LBGS0
+; FBEGIN -- (re)start the request.
+FBEGIN: lda     #FS_CLOSE
+        sta     FSTATE
+        lda     FPHASE
+        and     #$80            ; keep the retried bit, drop the phase
+        sta     FPHASE
         rts
 
 ; ---------------------------------------------------------------------------
-; FECNT -- "cur/max", right-flushed into the last RMCNTW columns.
-FECNT:  ldy     #SVCUR
-        lda     (FNPTRL),y
-        jsr     FCLAMP
-        sta     LBIDX
-        ldy     #SVMAX
-        lda     (FNPTRL),y
-        jsr     FCLAMP
-        sta     LBTMP
-        lda     LBIDX
-        jsr     FCDIG
-        pha
-        lda     LBTMP
-        jsr     FCDIG
-        sta     LBDGT
-        pla
+; APPVBL -- one step.
+;
+; The input is scanned and thrown away, so INPREV keeps up: a FIRE held down
+; through the fetch must not read as a new press on the list it lands on.
+APPVBL: jsr     INSCAN
+        lda     FNACKS
+        cmp     FNSEQ
+        beq     AVRDY
+
+        ; Still out. A transaction that never answers ends here, not in a
+        ; screen that waits for ever.
+        lda     FDOGL
+        bne     AVDOG1
+        dec     FDOGH
+AVDOG1: dec     FDOGL
+        lda     FDOGL
+        ora     FDOGH
+        bne     AVDONE
+        lda     #FNEWAIT
+        ldx     FSTATE          ; the step it hung on
+        jmp     FFAIL
+
+AVRDY:  lda     FSTATE
+        cmp     #FS_CLOSE
+        bne     AV1
+        jsr     NLCLOS
+        lda     #FS_OPEN
+        sta     FSTATE
+AVDONE: rts
+
+AV1:    cmp     #FS_OPEN
+        bne     AV2
+        ; The CLOSE's answer is ignored on purpose: the first one has nothing
+        ; to close and earns a NAK.
+        jsr     NLOPEN
+        lda     #FS_OPND
+        sta     FSTATE
+        rts
+
+AV2:    cmp     #FS_OPND
+        bne     AV3
+        jsr     FJUDGE
+        beq     AV2OK
+        ldx     #1
+        jmp     FFAIL
+AV2OK:  lda     #LBHDR          ; a list starts with its header...
+        ldx     #0
+        ldy     FREQ
+        beq     AV2W
+        lda     #ILEN           ; ...the urls are all there is
+AV2W:   sta     FWANTL
+        stx     FWANTH
+        jmp     FPOLL
+
+AV3:    cmp     #FS_STAT
+        bne     AV4
+        jsr     FJUDGE
+        bne     AV3BAD
+        lda     FNRPLY+NSDEVST
+        cmp     #1
+        beq     AV3OK
+AV3BAD: ldx     #2              ; the GET failed: what the server said is the
+        jmp     FFAIL           ;   error, a 404 for an empty page included
+AV3OK:  lda     FNRPLY+NSAVHI   ; waiting >= wanted, through the CARRY
+        cmp     FWANTH
+        bcc     AV3W
+        bne     AV3RD
+        lda     FNRPLY+NSAVLO
+        cmp     FWANTL
+        bcc     AV3W
+AV3RD:  jsr     NLREAD
+        lda     #FS_READ
+        sta     FSTATE
+        rts
+AV3W:   dec     FTRIES
+        bne     AV3D
+        lda     #FNEWAIT
+        ldx     #2
+        jmp     FFAIL
+AV3D:   lda     #NSDELAY
+        sta     CFTMR
+        lda     #FS_DLAY
+        sta     FSTATE
+        rts
+
+AV4:    cmp     #FS_DLAY
+        bne     AV5
+        dec     CFTMR
+        bne     AV4X
+        jsr     NLSTAT
+        lda     #FS_STAT
+        sta     FSTATE
+AV4X:   rts
+
+; FS_READ.
+AV5:    jsr     FJUDGE
+        beq     AV5OK
+        ldx     #3
+        jmp     FFAIL
+AV5OK:  lda     FNRXHI          ; a short read is not a page
+        cmp     FWANTH
+        bcc     AV5S
+        bne     AV5A
+        lda     FNRXLO
+        cmp     FWANTL
+        bcs     AV5A
+AV5S:   jmp     AVSHRT
+AV5A:   lda     FREQ
+        bne     AVJOIN          ; the urls: all there was to read
+        lda     FPHASE
+        and     #1
+        bne     AVLIST          ; the records: the page is in
+
+        ; The header. C's test: no records, or more than were asked for, is
+        ; no list at all.
+        jsr     FPGSZ
+        sta     FDECH           ; the page size, for the compare
+        lda     FNRPLY
+        beq     AVSHRT
+        cmp     FDECH
+        beq     AV5B
+        bcs     AVSHRT
+AV5B:   sta     CFCNT
+        ; count * the record size: no multiply, and count <= 14
+        tax
+        ldy     #GREC
+        lda     CFFLAG
+        and     #LBF_GAME
+        beq     AV5G
+        ldy     #TREC
+AV5G:   sty     FDECU
+        lda     #0
+        sta     FWANTL
+        sta     FWANTH
+AV5M:   lda     FWANTL
         clc
-        adc     LBDGT
-        adc     #1              ; the '/'; carry is clear, both are 1 or 2
-        sta     LBDGT
-        lda     #RMCNTW
-        sec
-        sbc     LBDGT
-        jsr     FNSPCS
-        lda     LBIDX
-        jsr     LBDEC2
-        lda     #'/'
-        sta     FNRSEL+FH_TCHR
-        lda     LBTMP
-        jmp     LBDEC2
+        adc     FDECU
+        sta     FWANTL
+        bcc     AV5N
+        inc     FWANTH
+AV5N:   dex
+        bne     AV5M
+        lda     FPHASE
+        ora     #1
+        sta     FPHASE
+        jmp     FPOLL
 
-; A count wider than two digits cannot be shown, so it is clamped rather than
-; wrapped: a room that says 99 is wrong by less than one that says 4.
-FCLAMP: cmp     #100
-        bcc     FCL1
-        lda     #99
-FCL1:   rts
-
-FCDIG:  cmp     #10
-        bcc     FCD1
+; The page is in, its records at the start of the window.
+AVLIST: lda     #0
+        sta     LBLERR
+        sta     LBLSTP
+        sta     CFFULL
+        jsr     FPGSZ
+        cmp     CFCNT
+        bne     AVL1
+        inc     CFFULL          ; a full page: there may be another
+AVL1:   lda     CFSEL
+        cmp     CFCNT
+        bcc     AVL2
+        lda     #0              ; C: a selection past the end goes to the top
+        sta     CFSEL
+AVL2:   lda     #LE_SHOW
+        sta     CFSUB
         lda     #2
+        sta     VBLANK
+        lda     #BANKLST
+        jmp     CFGOTO          ; does not return
+
+; The urls are in: the prep bank joins.
+AVJOIN: lda     #PR_JOIN
+        sta     CFSUB
+        lda     #2
+        sta     VBLANK
+        lda     #BANKPRP
+        jmp     CFGOTO          ; does not return
+
+; A reply that read back fine but is no list: C retries it once, then says
+; there is nothing to show.
+AVSHRT: lda     #0
+        ldx     #0
+
+; FFAIL -- the request failed with error A at step X (0 for "no list").
+FFAIL:  sta     CFERR
+        stx     CFSTEP
+        lda     FREQ
+        bne     FFINST
+
+        lda     FPHASE
+        bmi     FFLAST          ; already retried
+        ora     #$80
+        sta     FPHASE
+        lda     CFERR
+        beq     FFRTRY          ; an empty reply: the same page again
+        lda     #0              ; the request failed: as C, from page 0
+        sta     CFPAGE
+FFRTRY: jmp     FBEGIN
+
+FFLAST: lda     #0
+        sta     CFCNT
+        sta     CFFULL
+        sta     CFSEL
+        lda     CFERR
+        sta     LBLERR
+        lda     CFSTEP
+        sta     LBLSTP
+        jmp     AVL2
+
+; The urls could not be fetched: no retry, as C's mount() makes none.
+FFINST: lda     #HM_SRV
+        sta     CFN
+        lda     #LE_HOLD
+        sta     CFSUB
+        lda     #2
+        sta     VBLANK
+        lda     #BANKLST
+        jmp     CFGOTO          ; does not return
+
+; FPOLL -- start polling STATUS for FWANT bytes.
+FPOLL:  lda     #NSTRIES
+        sta     FTRIES
+        jsr     NLSTAT
+        lda     #FS_STAT
+        sta     FSTATE
         rts
-FCD1:   lda     #1
+
+; FJUDGE -- the answer just in: 0 (Z set) if it completed and was ACKed.
+FJUDGE: lda     FNERR
+        bne     FJ9
+        jsr     FNACK
+FJ9:    cmp     #0
         rts
 
 ; ---------------------------------------------------------------------------
-; FETITLE -- "LOBBY" and which page of how many, right-flushed.
-FETITLE: lda    #RTITLE
-        jsr     FNROWA
-        ldx     #(STITLE)&$FF
-        ldy     #(STITLE)>>8
-        jsr     FNSETP
-        jsr     FNSTRC
+; The launches. Each streams its parameters into the TX page and returns with
+; the transaction out; APPVBL judges it on a later frame.
+NLCLOS: lda     #NCCLOSE
+        ldx     #0
+        jsr     NLBEG
+        jmp     NLGO
 
-        lda     LBPAGE
-        clc
-        adc     #1
-        sta     LBIDX           ; the page number as a person counts them
-        jsr     FCDIG
-        sta     LBTMP
-        lda     LBPAGES
-        beq     FT1             ; not counted yet: one character, a '?'
-        jsr     FCDIG
-        jmp     FT2
-FT1:    lda     #1
-FT2:    clc
-        adc     LBTMP
-        adc     #1              ; the '/'
-        sta     LBTMP
-        lda     #FNTCOL-STITLEL
-        sec
-        sbc     LBTMP
-        jsr     FNSPCS
-        lda     LBIDX
-        jsr     LBDEC2
-        lda     #'/'
-        sta     FNRSEL+FH_TCHR
-        lda     LBPAGES
-        beq     FT3
-        jsr     LBDEC2
-        jmp     FNENDR
-FT3:    lda     #'?'
-        sta     FNRSEL+FH_TCHR
-        jmp     FNENDR
+NLOPEN: lda     #NCOPEN
+        ldx     #2
+        jsr     NLBEG
+        lda     #NMHTTPG
+        jsr     FNPB
+        lda     #NTRNONE
+        jsr     FNPB
+        jsr     BLDURL
+        jmp     NLGO
+
+NLSTAT: lda     #NCSTAT
+        ldx     #2
+        jsr     NLBEG
+        lda     #0
+        jsr     FNPB
+        lda     #0
+        jsr     FNPB
+        jmp     NLGO
+
+NLREAD: lda     #NCREAD
+        ldx     #1
+        jsr     NLBEG
+        lda     FWANTL
+        ldx     FWANTH
+        jsr     FNPW            ; ONE parameter of TWO bytes, not two of one
+        ; fall through
+
+; NLGO -- launch, and give the answer FWAITS seconds.
+NLGO:   lda     #(FWAITS*60)&$FF
+        sta     FDOGL
+        lda     #(FWAITS*60)>>8
+        sta     FDOGH
+        jmp     FNSEND
+
+; NLBEG -- an N: transaction with command A and X parameters.
+NLBEG:  sta     FNCMD
+        stx     FNNPR
+        lda     #FNDEVN
+        sta     FNDEV
+        jmp     FNBEG
 
 ; ---------------------------------------------------------------------------
-; COUNT -- how many pages there are, in one round trip whose body is never
-; read.
-;
-; The Intellivision re-walks the ENTIRE list to answer this, because its pages
-; are bounded by ROWS: a page that deferred a widowed header does not start
-; where arithmetic says it does, so the only way to count them is to replay
-; the row fitting over every record. This client's pages are bounded by
-; RECORDS -- nine of them, always -- so the answer is ceil(total / 9), and the
-; total is the first byte of a reply. Ask for everything, read three bytes,
-; and never fetch the other eighteen hundred.
-COUNT:  lda     #RQCOUNT
-        sta     LBREQ
-        jsr     NCLOSE
-        jsr     NOPEN
-        bne     COBAD
-        lda     #LBHDRL
+; BLDURL -- stream the devicespec straight into the TX page. Nothing is
+; assembled in console RAM, because there is no RAM to assemble it in, and
+; the cart counts the payload itself.
+BLDURL: lda     #'N'
+        sta     FNTX
+        lda     #':'
+        sta     FNTX
         ldx     #0
-        jsr     NCHUNK
-        bne     COBAD
-        lda     FNRPLY+LBHCNT
-        ldx     #0
-CO1:    cmp     #LBPGSZ
-        bcc     CO2
-        sbc     #LBPGSZ         ; carry is set by the compare
+        lda     CFFLAG
+        and     #LBF_QA
+        beq     BU1
         inx
-        bne     CO1
-CO2:    cmp     #0
-        beq     CO3
-        inx                     ; a part-page is still a page
-CO3:    stx     LBPAGES
-        rts
-COBAD:  lda     #0
-        sta     LBPAGES         ; unknown, and the title says '?'
+BU1:    lda     UEPL,x
+        sta     FNPTRL
+        lda     UEPH,x
+        sta     FNPTRH
+        jsr     UTXS
+
+        lda     CFFLAG          ; in a game: /<game_type>
+        and     #LBF_GAME
+        beq     BU2
+        lda     #'/'
+        sta     FNTX
+        lda     LBGT
+        jsr     UDEC
+        lda     FREQ            ; joining: /<id>
+        beq     BU2
+        lda     #'/'
+        sta     FNTX
+        lda     LBSID
+        jsr     UDEC
+
+BU2:    lda     #(UQRY)&$FF
+        sta     FNPTRL
+        lda     #(UQRY)>>8
+        sta     FNPTRH
+        jsr     UTXS
+        lda     FREQ
+        bne     BU9             ; the urls are not paged
+
+        lda     #(UPGSZ)&$FF
+        sta     FNPTRL
+        lda     #(UPGSZ)>>8
+        sta     FNPTRH
+        jsr     UTXS
+        jsr     FPGSZ
+        jsr     UDEC
+        lda     #(UPAGE)&$FF
+        sta     FNPTRL
+        lda     #(UPAGE)>>8
+        sta     FNPTRH
+        jsr     UTXS
+        lda     CFPAGE
+        jmp     UDEC
+BU9:    rts
+
+; UTXS -- the NUL-terminated string at FNPTRL/H into the TX stream. An
+; indirect LOAD is fine; an indirect STORE is not, anywhere.
+UTXS:   ldy     #0
+UTXS1:  lda     (FNPTRL),y
+        beq     UTXS2
+        sta     FNTX
+        iny
+        bne     UTXS1
+UTXS2:  rts
+
+; UDEC -- A as decimal, 0-255, no leading zeros, into the TX stream. Once a
+; hundreds digit has gone out the tens digit goes out too, zero or not.
+UDEC:   ldx     #0
+UDEC1:  cmp     #100
+        bcc     UDEC2
+        sbc     #100            ; carry is set: this subtracts exactly 100
+        inx
+        bne     UDEC1
+UDEC2:  stx     FDECH
+        ldx     #0
+UDEC3:  cmp     #10
+        bcc     UDEC4
+        sbc     #10
+        inx
+        bne     UDEC3
+UDEC4:  sta     FDECU
+        lda     FDECH
+        beq     UDEC5
+        ora     #'0'
+        sta     FNTX
+        txa
+        ora     #'0'
+        sta     FNTX
+        jmp     UDEC6
+UDEC5:  txa
+        beq     UDEC6
+        ora     #'0'
+        sta     FNTX
+UDEC6:  lda     FDECU
+        ora     #'0'
+        sta     FNTX
         rts
 
-; ---------------------------------------------------------------------------
-        INCLUDE "lblib.inc"
-        INCLUDE "state.inc"
-        INCLUDE "net.inc"
-        INCLUDE "url.inc"
-        INCLUDE "lbdisp.inc"
+; FPGSZ -- A = the page size: C's MAX_PAGE_SIZE, three less in QA mode.
+FPGSZ:  lda     CFFLAG
+        and     #LBF_QA
+        beq     FPG1
+        lda     #LROWQA
+        rts
+FPG1:   lda     #LROWS
+        rts
 
-STITLE: DB      "LOBBY",0
-SLOAD:  DB      "LOADING",0
-SNONE:  DB      "NO SERVERS",0
-SERR:   DB      "ERR ",0
+UEPL:   DB      (UEP)&$FF,(UEPQA)&$FF
+UEPH:   DB      (UEP)>>8,(UEPQA)>>8
+UPGSZ:  DB      "&pagesize=",0
+UPAGE:  DB      "&page=",0
+        INCLUDE "lobbyurl.inc"
+
+; The status row, by request: games, tables, a table's urls.
+SGETL:  DB      (SGAMES)&$FF,(STABLS)&$FF,(SSERV)&$FF
+SGETH:  DB      (SGAMES)>>8,(STABLS)>>8,(SSERV)>>8
+SGAMES: DB      "GET GAMES..",0
+STABLS: DB      "GET TABLES..",0
+SSERV:  DB      "GET SERVER..",0
+
+; Row colours: the list screen's, with the status row in the path colour.
+        LBRCOLS COLPTH
+
+        INCLUDE "fujilib.inc"
 
         END

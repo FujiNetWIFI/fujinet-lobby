@@ -55,7 +55,6 @@ jobs:
       fail-fast: false
       matrix:
         target:
-          - atari-2600
           - coleco
           - intv
 
@@ -149,6 +148,53 @@ jobs:
         with:
           name: arcadia
           path: arcadia/build/lobby.bin
+
+  # The Atari 2600 lobby: 6502 assembly on 2600 CONFIG's engine, Macro
+  # Assembler AS, built the way the arcadia job builds it. The equate check
+  # runs against the cartridge's own mailbox header, sparse-cloned from
+  # fujinet-firmware.
+  atari-2600:
+    name: extra (atari-2600)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Macro Assembler AS
+        id: cache-asl
+        uses: actions/cache@v4
+        with:
+          path: ~/asl
+          key: asl-upstream-${{ runner.os }}-v1
+
+      - name: Build Macro Assembler AS
+        if: steps.cache-asl.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch upstream \
+            https://github.com/Macroassembler-AS/asl-releases.git /tmp/asl-src
+          cd /tmp/asl-src
+          cp Makefile.def-samples/Makefile.def-i386-unknown-linux2.x.x Makefile.def
+          sed -i 's|^CFLAGS.*|CFLAGS = -O2 -w|' Makefile.def
+          make -j"$(nproc)"
+          mkdir -p ~/asl
+          cp asl p2bin ~/asl/
+
+      - name: Fetch the cartridge's mailbox header
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse \
+            https://github.com/FujiNetWIFI/fujinet-firmware.git "$RUNNER_TEMP/fw"
+          git -C "$RUNNER_TEMP/fw" sparse-checkout set \
+            pico/atari-2600/firmware/include pico/common/include
+
+      - name: Build
+        working-directory: atari-2600
+        run: make FN2600="$RUNNER_TEMP/fw/pico/atari-2600"
+
+      - name: Upload artifact for atari-2600
+        uses: actions/upload-artifact@v4
+        with:
+          name: atari-2600
+          path: atari-2600/build/lobby.bin
 
   # The Bally Astrocade lobby: Z80 assembly, zmac. No distro packages zmac,
   # so build.sh compiles the copy vendored with the Astrocade cart in

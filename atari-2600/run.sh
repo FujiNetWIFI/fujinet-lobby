@@ -1,85 +1,53 @@
 #!/usr/bin/env bash
-# run.sh -- run a built image in MAME.
+# run.sh -- run the lobby in MAME.
 #
-#   ./run.sh <image> [lua-script]
+#   ./run.sh [harness]
 #
-# With a script it runs headless and exits; without one it opens a window.
+# With a harness (emu/<name>.lua) it runs headless and exits; without one it
+# opens a window. The MAME it runs has to have the FujiNet cartridge device
+# grafted in: see $FN2600/emu/apply.sh. ~/Workspace/mame-a2600 builds just the
+# a2600 driver, as ./a2600.
 #
-# The cartridge device lives in the firmware tree (see $FN2600/emu/apply.sh,
-# which grafts it into MAME). This port's own harnesses live in emu/ here.
-#
-# Four environment facts this wraps, each of which costs time to rediscover:
-#
+# Facts this wraps, each of which costs time to rediscover:
 #   - MAME must run FROM ITS OWN TREE or -autoboot_script is silently ignored.
-#   - SDL_VIDEODRIVER=dummy is required wherever there is no DISPLAY; without
-#     it MAME dies with "Could not initialize SDL No available video device"
-#     even under -video none, because SDL is brought up before the video
-#     backend is chosen.
-#   - fujinet-pc's BoIP listener takes ONE client (backlog 1), so a MAME left
-#     running silently starves the next run and the symptom is a hang, not an
-#     error. Kill any stray first.
-#   - NOT -nothrottle by default. Anything that waits on a server waits on
-#     WALL CLOCK, and an unthrottled run outruns it. FAST=1 is only for
-#     screens that wait on nothing, which is what the layout ROM is.
+#   - SDL_VIDEODRIVER=dummy wherever there is no DISPLAY, or SDL dies before
+#     -video none is even read.
+#   - The cartridge device dials FUJINET_TCP (default 127.0.0.1:9995), and
+#     fujinet-pc's BoIP listener takes ONE client: a MAME left running starves
+#     the next one, and the symptom is a hang.
+#   - NOT -nothrottle by default: anything that waits on a server waits on
+#     WALL CLOCK, and an unthrottled run outruns it. FAST=1 opts in.
 set -euo pipefail
 cd "$(dirname "$0")"
 HERE=$(pwd)
 
-IMAGE=${1:?usage: run.sh <image> [lua-script]}
-SCRIPT=${2:-}
-MAME=${MAME:-$HOME/Workspace/mame}
+SCRIPT=${1:-}
+MAME_DIR=${MAME_DIR:-$HOME/Workspace/mame-a2600}
+MAME_EXE=${MAME_EXE:-a2600}
 SNAP=${SNAP:-$HERE/build/snap}
 FN2600=${FN2600:-$HOME/Workspace/fujinet-firmware/pico/atari-2600}
 
-# The layout ROM talks to the mailbox only to compose text, but it still needs
-# the cartridge device: the text planes ARE the cartridge.
-SLOT=${SLOT:-fujinet}
-
-BIN="$HERE/build/$IMAGE.bin"
-[ -f "$BIN" ] || { echo "run.sh: no build/$IMAGE.bin -- run make" >&2; exit 1; }
-
-pkill -f "mame a2600" 2>/dev/null || true
+[ -f "$HERE/build/lobby.bin" ] || { echo "run.sh: no build/lobby.bin -- run make" >&2; exit 1; }
 mkdir -p "$SNAP"
 
-args=(a2600 -cartslot "$SLOT" -cart "$BIN" -snapshot_directory "$SNAP")
+args=(a2600 -cartslot fujinet -cart "$HERE/build/lobby.bin"
+      -snapshot_directory "$SNAP")
 
-# Harnesses write their artefacts next to the build, not into the MAME tree we
-# have to cd into, and require() shared modules from this port's emu/ first,
-# then the firmware tree's, which is where vcsfont.lua lives.
+# Harnesses write next to the build, and find shared modules in this port's
+# emu/ first, then the firmware tree's.
 export DRIVE_EXPECT="${DRIVE_EXPECT:-$HERE/build/expect.txt}"
 export A2600_EMU="$HERE/emu"
 export A2600_FWEMU="$FN2600/emu"
 
-# DRIVE_LUA is dofile()'d by a harness, and MAME is running from ITS OWN tree
-# by then -- so a relative path resolves against the MAME directory and the
-# script dies with "cannot open emu/whatever.lua". Resolve it here, where the
-# caller's idea of "here" is still true. A bare name means this port's emu/.
-if [ -n "${DRIVE_LUA:-}" ]; then
-    case "$DRIVE_LUA" in
-        /*) ;;
-        */*) DRIVE_LUA="$HERE/$DRIVE_LUA" ;;
-         *) DRIVE_LUA="$HERE/emu/$DRIVE_LUA.lua" ;;
-    esac
-    [ -f "$DRIVE_LUA" ] || {
-        echo "run.sh: no driver at $DRIVE_LUA" >&2; exit 1; }
-    export DRIVE_LUA
-fi
-
 if [ -n "$SCRIPT" ]; then
-    if [ -f "$HERE/emu/$SCRIPT.lua" ]; then
-        LUA="$HERE/emu/$SCRIPT.lua"
-    elif [ -f "$FN2600/emu/$SCRIPT.lua" ]; then
-        LUA="$FN2600/emu/$SCRIPT.lua"
-    else
-        echo "run.sh: no harness '$SCRIPT.lua' in emu/ or $FN2600/emu/" >&2
-        exit 1
-    fi
+    LUA="$HERE/emu/$SCRIPT.lua"
+    [ -f "$LUA" ] || { echo "run.sh: no harness emu/$SCRIPT.lua" >&2; exit 1; }
     args+=(-autoboot_script "$LUA" -video none -sound none
-           -seconds_to_run "${SECS:-10}")
+           -seconds_to_run "${SECS:-60}")
     [ -n "${FAST:-}" ] && args+=(-nothrottle)
 fi
 
 [ -n "${DISPLAY:-}" ] || export SDL_VIDEODRIVER=dummy
 
-cd "$MAME"
-exec ./mame "${args[@]}"
+cd "$MAME_DIR"
+exec "./$MAME_EXE" "${args[@]}"
