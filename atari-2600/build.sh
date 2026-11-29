@@ -75,7 +75,7 @@ done
     printf 'UQRY:   DB      "?bin=1&platform=%s",0\n' "$PLATFORM"
 } > build/lobbyurl.inc
 
-BANKS=(lblist lbfetch lbprep edit boot menu)
+BANKS=(lblist lbfetch lbprep edit boot menu lbpaint)
 TAIL=lbtail
 TROWS=21
 

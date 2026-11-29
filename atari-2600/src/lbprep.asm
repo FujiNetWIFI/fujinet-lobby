@@ -89,8 +89,10 @@ EDRES:  lda     CFSUB
         lda     CFFLAG          ; cancelled: on the first run there is no
         and     #LBF_1ST        ;   name to go back to, so ask again
         bne     GOEDIT
-        lda     #LE_SHOW        ; the list is still in the window
-        jmp     GOLIST
+        lda     #PT_SHOW        ; the list is still in the window: paint it
+        sta     CFSUB
+        lda     #BANKPNT
+        jmp     CFGOTO          ; does not return
 
 ; Accepted: the keyboard committed it into buffer 1 already. C writes the
 ; appkey and fetches the list again.

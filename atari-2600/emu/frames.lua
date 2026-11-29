@@ -8,7 +8,7 @@
 -- A frame in which the bank changed is excused: a bank switch is a blanked
 -- screen change -- the list drawn, the fetch begun -- and draws with the
 -- display off by design. Every steady frame is judged: the list idle and
--- moving, the menu, the keyboard, a fetch in progress.
+-- moving, a long name scrolling, the menu, the keyboard, a fetch in progress.
 
 local L = dofile((os.getenv("A2600_EMU") or ".") .. "/lobby.lua")
 
@@ -39,7 +39,7 @@ end)
 
 L.run(function()
     L.wait_list("the games")
-    L.frames(60)
+    L.frames(200)               -- FujiBlast's cut name scrolling
     L.press("down")
     L.press("up")
     L.press("left")             -- POWER=CONFIG, drawn in APPVBL
