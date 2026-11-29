@@ -139,13 +139,19 @@ BANKPRP EQU     2               ; the username appkey, and the join
 BANKEDT EQU     3               ; the on-screen keyboard
 BANKBOT EQU     4               ; mount and boot, with a progress bar
 BANKMNU EQU     5               ; the SELECT action menu
+BANKPNT EQU     6               ; paint the list screen, then go on
+
+; CFSUB on entry to the paint bank: where to go once the screen is painted.
+PT_SHOW EQU     0               ; the list is in the window: run it
+PT_CTX  EQU     1               ; no list yet: an empty frame, then fetch
+PT_REFR EQU     2               ; repaint what the menu covered, then fetch
 
 ; CFSUB on entry to the list bank, when neither CFF flag is set. LE_COLD MUST
 ; be 0: it is what CFCOLD's zeroed RAM says.
 LE_COLD EQU     0               ; power-on: check the cart, get the name
 LE_HELLO EQU    1               ; the welcome, then LE_CTX
 LE_CTX  EQU     2               ; draw the frame and fetch the list
-LE_SHOW EQU     3               ; the list is in the window: draw it, run
+LE_SHOW EQU     3               ; the list is painted: run it
 LE_HOLD EQU     4               ; a join failed: hold the error, then LE_CTX
 LE_NOCART EQU   5               ; no cartridge answering: nothing can be drawn
 
@@ -241,6 +247,7 @@ LBLSTP  EQU     $A4             ;   ... and where it happened; LBLOAD while
 LBNLEN  EQU     $A5             ; the username's length: what is in buffer 1
 LBULEN  EQU     $A6             ; the server url's length, during a join
 LBLOAD  EQU     $FF             ; LBLSTP: no list yet, say nothing
+LOFF    EQU     $A7             ; LROW: where in the name the row starts
 
 CFSEL   EQU     $AA             ; the selected row, 0-based within the page
 CFCNT   EQU     $AB             ; records on this page

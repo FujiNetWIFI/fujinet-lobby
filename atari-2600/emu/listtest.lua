@@ -77,6 +77,23 @@ local function main()
     L.expect(20, "LEFT=BACK")
     state(0, 2, 0, "M.U.L.E. has two tables")
 
+    -- A name cut to fit scrolls, after a rest: to its end, then back.
+    L.wait(function() return L.row_is(3, ">NS ONLY 1/4") end, 300,
+           "HUMANS ONLY to scroll to its end")
+    L.expect(3, ">NS ONLY 1/4")
+    L.wait(function() return L.row_is(3, ">HUMANS  1/4") end, 300,
+           "it to scroll back")
+    L.expect(3, ">HUMANS  1/4")
+    L.wait(function() return L.row_is(3, ">UMANS O 1/4") end, 300,
+           "it to start again")
+    L.press("down")
+    L.check(L.row_is(3, " HUMANS  1/4") and L.row_is(4, ">PLANET  0/4"),
+            "a cursor move puts the old name back at its start")
+    L.wait(function() return L.row_is(4, ">T IRATA 0/4") end, 300,
+           "PLANET IRATA to scroll")
+    L.expect(4, ">T IRATA 0/4")
+    L.press("up")
+
     -- LEFT is C's ESC: back to the games, on the game it left from.
     L.press("left")
     L.wait_list("the games again")

@@ -65,25 +65,26 @@ row 17      what went wrong
 rows 18-20  the keys
 ```
 
-A name is cut to fit beside its count: seven columns for a table with
-`1/4`.
+A name too long for its row (seven columns beside a table's `1/4`) scrolls
+on the selected row, back and forth, resting at each end, as CONFIG's browser
+scrolls a long filename.
 
 ## The banks
 
 | | | |
 |---|---|---|
-| 0 | `lblist` | draw the page from the reply window; input; menu results |
+| 0 | `lblist` | input, the cursor and the scroll; menu results |
 | 1 | `lbfetch` | every lobby request, a step a frame, the screen up meanwhile |
 | 2 | `lbprep` | the username appkey, and the join |
 | 3 | `edit` | the keyboard (CONFIG's) |
 | 4 | `boot` | mount, the bar, the swap (CONFIG's) |
 | 5 | `menu` | the SELECT menu (CONFIG's) |
-| 6 | | filler |
+| 6 | `lbpaint` | paint the whole list screen from the reply window |
 
 **A whole page fits one 512-byte reply slice** (fourteen tables are 507
 bytes) and nothing in the list bank sends a transaction, so the page stays in
-the window: cursor moves, the menu and a cancelled keyboard redraw from it
-with no round trip.
+the window: cursor moves, the scroll, the menu and a cancelled keyboard
+redraw from it with no round trip.
 
 **Every transaction zero-fills the window.** So the join copies the host, the
 path and the server url into path buffers 3, 0 and 1 before its first

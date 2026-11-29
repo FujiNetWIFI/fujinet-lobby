@@ -272,11 +272,11 @@ AVL1:   lda     CFSEL
         bcc     AVL2
         lda     #0              ; C: a selection past the end goes to the top
         sta     CFSEL
-AVL2:   lda     #LE_SHOW
+AVL2:   lda     #PT_SHOW        ; painted, then run by the list bank
         sta     CFSUB
         lda     #2
         sta     VBLANK
-        lda     #BANKLST
+        lda     #BANKPNT
         jmp     CFGOTO          ; does not return
 
 ; The urls are in: the prep bank joins.
