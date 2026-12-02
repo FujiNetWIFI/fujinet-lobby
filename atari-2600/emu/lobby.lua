@@ -23,7 +23,7 @@ M.CFSUB, M.CFFLAG, M.CFFULL, M.LBNLEN = 0xB5, 0xB9, 0xB2, 0xA5
 M.FNBBNK, M.FNCLAIM = 0x1F0E, 0x1F10
 M.LBF_QA, M.LBF_GAME = 0x01, 0x02
 M.LROW0, M.LSTAT, M.LHINT = 3, 17, 18
-M.BANKLST, M.LE_SHOW = 0, 3
+M.BANKLST, M.BANKPRP, M.LE_SHOW = 0, 2, 3
 
 local sp
 function M.sp()
@@ -130,6 +130,12 @@ function M.press(k, n)
 end
 
 -- ---- the lobby's own state -------------------------------------------------
+-- The start-up screen: the prep bank reading the name, with the picture up.
+function M.starting()
+    return M.ram(M.FNBBNK) == M.BANKPRP and M.row_is(0, "GAME LOBBY")
+       and M.row_is(9, "STARTING..")
+end
+
 -- The list is up and taking input: the list bank, showing a page.
 function M.listed()
     return M.ram(M.FNBBNK) == M.BANKLST and M.ram(M.CFSUB) == M.LE_SHOW

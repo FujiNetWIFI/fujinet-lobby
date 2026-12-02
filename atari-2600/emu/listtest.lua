@@ -154,6 +154,8 @@ local function main()
 end
 
 L.run(function()
+    L.check(L.wait(L.starting, 600, "the start screen"),
+            "STARTING.. is up while the name is read")
     if os.getenv("LIST14") then list14()
     elseif os.getenv("DOWN") then down()
     else main() end
