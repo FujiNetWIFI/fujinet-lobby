@@ -37,9 +37,9 @@ reset line. ← on the games list says so.
 
 ## What it does, as C does
 
-- **Username**: appkey 0x0001/0x01/0x00. None on the first run: the keyboard
-  comes up and will not cancel. 2 to 8 characters. Then "WELCOME," for 45
-  frames.
+- **Username**: appkey 0x0001/0x01/0x00, read under "STARTING..". None on
+  the first run: the keyboard comes up and will not cancel. 2 to 8
+  characters. Then "WELCOME," for 45 frames.
 - **Games**: `/games?bin=1&platform=a2600&pagesize=14&page=P`, 19-byte
   records. **Tables**: `/games/<type>?...`, 36-byte records. Fourteen rows a
   page, eleven in QA mode with two notes under them.
@@ -75,7 +75,7 @@ scrolls a long filename.
 |---|---|---|
 | 0 | `lblist` | input, the cursor and the scroll; menu results |
 | 1 | `lbfetch` | every lobby request, a step a frame, the screen up meanwhile |
-| 2 | `lbprep` | the username appkey, and the join |
+| 2 | `lbprep` | the username appkey, under "STARTING..", and the join |
 | 3 | `edit` | the keyboard (CONFIG's) |
 | 4 | `boot` | mount, the bar, the swap (CONFIG's) |
 | 5 | `menu` | the SELECT menu (CONFIG's) |
@@ -105,6 +105,12 @@ in, and the host slots are compared by hash and length.
 - Banks that send nothing assemble none of the transport (`FNLTX`, `FNLGO`).
 - Lengths come from RAM (`LBNLEN`, `CFELEN`), not `FN_B_PATHLEN`, which lags
   a deferred SEED or COMMIT since fujinet-firmware #2541.
+- The first request after a cold start is watched a frame at a time, and a
+  reply that is not its own launches it again. A request from before the
+  start can still be out: the Go 2600 desktop's Stella runs a booted client
+  ahead to detect its frame layout, then rolls the console back but not the
+  cart. Its reply lands on ours, and ours, launched while the cart was busy,
+  was dropped.
 
 ## Tests
 
@@ -114,9 +120,9 @@ the screen back from the text planes by glyph form, not decoded text: at 3x5
 
 | | |
 |---|---|
-| `listtest` | games, tables, paging and wrap, LEFT, RESET; `LIST14=1` a 404 on page 1; `DOWN=1` an unreachable server |
+| `listtest` | STARTING.., games, tables, paging and wrap, LEFT, RESET; `LIST14=1` a 404 on page 1; `DOWN=1` an unreachable server |
 | `menutest` | the menu, QA mode, NAME and CANCEL |
-| `nametest` | first run, the 2-character minimum, ACCEPT, CLEAR; the key file |
+| `nametest` | first run: STARTING.., then the keyboard; the 2-character minimum, ACCEPT, CLEAR; the key file |
 | `boottest` | `BOOT=1..5`: SD slot reused, slot 8 over TNFS, bad client url, missing file, table gone |
 | `frames` | every steady frame is 262 lines |
 | `shots` | a snapshot of every screen |

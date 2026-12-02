@@ -4,9 +4,16 @@
 ;   CFF_EDIT   the keyboard answered: write the name, or ask again
 ;   PR_JOIN    the table's urls are in the window: join it
 ;
-; This bank has no display. Every round trip here is a FUJI command the
-; FujiNet answers itself, in milliseconds, so it runs blanked between two
-; screens rather than carry a kernel it would hardly use.
+; PR_NAME has a screen. It is the first thing after a cold start, and a cold
+; start can find a request from before it still out: the Go desktop's Stella
+; runs a booted client ahead for its frame layout and then rolls the console
+; back, but not the cart. That request's reply lands on top of ours, ours was
+; dropped, and a blanked FNGO would wait out its twelve seconds on a black
+; screen. So the read runs a step a frame with "STARTING.." up, and a reply
+; that is not ours launches the step again.
+;
+; The rest runs blanked between two screens: the name write and the join are
+; FUJI commands the FujiNet answers itself, in milliseconds.
 ;
 ; THE JOIN IS C's mount(), and joining a table sends nothing to the lobby
 ; server. It is a local write and a reboot:
@@ -31,12 +38,13 @@
 
 FNLPATH EQU     1
 FNLTX   EQU     1
-FNLGO   EQU     1               ; every FUJI command here is quick: wait for it
+FNLGO   EQU     1               ; the write and the join wait for their answers
+FNLSEND EQU     1               ; the start-up read is watched a frame at a time
 
         INCLUDE "fujinet.inc"
         INCLUDE "lbdefs.inc"
 
-; Scratch, this bank's only.
+; Scratch, this bank's only. The join's...
 PHASHL  EQU     LBP0            ; the host's hash...
 PHASHH  EQU     LBP1
 PHLEN   EQU     LBP2            ; ...and its length
@@ -46,8 +54,26 @@ PPS     EQU     LBP5            ; where the path starts: the '/' after it
 PTMP    EQU     LBP6
 PSHL    EQU     LBQ0            ; a slot's hash, to compare
 PSHH    EQU     LBQ1
+; ...and the start-up read's, never live at the same time.
+SSTEP   EQU     LBP0            ; SU_* below
+SPRE    EQU     LBP1            ; ACKSEQ before the launch
+SDOGL   EQU     LBP2            ; frames left for the answer
+SDOGH   EQU     LBP3
+SRELA   EQU     LBP4            ; launches left
+
+SU_OPEN EQU     0
+SU_READ EQU     1
+SU_CLOSE EQU    2
+SUWAIT  EQU     12*60           ; frames: past the cart's own 5s budget, so
+                                ;   its error is what normally shows
+SURELA  EQU     8               ; launches after a reply not ours, in all
 
         ORG     $1000
+
+; The display kernel first, at the same address in every bank: its timing is
+; cycle-exact, and a branch that crosses a page costs a cycle.
+        jmp     START
+        INCLUDE "fujidisp.inc"
 
 START:  lda     #2
         sta     VBLANK
@@ -65,11 +91,106 @@ ST1:    lda     CFSUB
         bne     ST2
         jmp     JOIN
 
-; PR_NAME: C's register_user().
-ST2:    jsr     NAMERD
-        beq     ST3
-        lda     CFFLAG          ; nothing there: the keyboard, and it cannot
-        ora     #LBF_1ST        ;   be cancelled until there is a name
+; PR_NAME: C's register_user(), with the screen up. Every row is composed
+; before the first launch: the cart defers rows while a transaction is out.
+ST2:    jsr     NAMEMT
+        jsr     FNCLS           ; CONFIG's boot screen is still on the planes
+        lda     #(STITLE)&$FF
+        sta     FNPTRL
+        lda     #(STITLE)>>8
+        sta     FNPTRH
+        lda     #LTITLE
+        jsr     FNRSTR
+        lda     #(SSTART)&$FF
+        sta     FNPTRL
+        lda     #(SSTART)>>8
+        sta     FNPTRH
+        lda     #LHELLO         ; where WELCOME comes next
+        jsr     FNRSTR
+        lda     #SU_OPEN
+        sta     SSTEP
+        lda     #SURELA
+        sta     SRELA
+        jsr     SUGO
+        lda     #0
+        sta     VBLANK
+        jsr     DINIT
+        jmp     DLOOP
+
+; ---------------------------------------------------------------------------
+; APPVBL -- the start-up read, a step a frame: OPEN, READ, CLOSE.
+;
+; The input is scanned and thrown away, so INPREV keeps up: a FIRE held down
+; through the read must not press a key on the keyboard it may land on.
+APPVBL: jsr     INSCAN
+        lda     FNACKS
+        cmp     FNSEQ
+        beq     AVANS
+        cmp     SPRE
+        beq     AVDOG
+
+; ACKSEQ moved, and not to ours: a request from before the console restarted
+; was still out, ours went while the cart was busy with it and was dropped,
+; and that is its reply. Launch ours again, after it.
+        dec     SRELA
+        beq     SUDONE
+        jmp     SUGO
+
+; Still out. A launch that is never answered ends here, as a failed read.
+AVDOG:  lda     SDOGL
+        bne     AVD1
+        dec     SDOGH
+AVD1:   dec     SDOGL
+        lda     SDOGL
+        ora     SDOGH
+        beq     SUDONE
+        rts
+
+; Answered. The CLOSE's answer is not worth judging; a failed OPEN or READ
+; still closes, as NAMERD does.
+AVANS:  lda     SSTEP
+        cmp     #SU_CLOSE
+        beq     SUDONE
+        lda     FNERR
+        bne     AVBAD
+        jsr     FNACK
+        bne     AVBAD
+        lda     SSTEP
+        beq     AVNEXT          ; the OPEN took: READ
+        jsr     NAMEPK          ; the READ: the name, if there is one
+AVBAD:  lda     #SU_CLOSE-1
+        sta     SSTEP
+AVNEXT: inc     SSTEP
+        ; fall into SUGO
+
+; SUGO -- launch step SSTEP, and give it SUWAIT frames.
+SUGO:   lda     FNACKS
+        sta     SPRE
+        lda     #(SUWAIT)&$FF
+        sta     SDOGL
+        lda     #(SUWAIT)>>8
+        sta     SDOGH
+        lda     SSTEP
+        bne     SUG1
+        lda     #AKKEY
+        ldx     #AKMRD
+        jsr     AKOBEG
+        jmp     FNSEND
+SUG1:   cmp     #SU_READ
+        bne     SUG2
+        jsr     AKRBEG
+        jmp     FNSEND
+SUG2:   jsr     AKCBEG
+        jmp     FNSEND
+
+; SUDONE -- the welcome, or the keyboard: nothing there, and it cannot be
+; cancelled until there is a name.
+SUDONE: lda     LBNLEN
+        beq     SUNONE
+        lda     #LE_HELLO
+        jmp     GOLIST
+SUNONE: lda     CFFLAG
+        ora     #LBF_1ST
         sta     CFFLAG
         lda     #FP_SEL3
         sta     FNRSEL+FH_PATHO
@@ -78,8 +199,6 @@ ST2:    jsr     NAMERD
         lda     #0
         sta     CFELEN
         jmp     GOEDIT
-ST3:    lda     #LE_HELLO
-        jmp     GOLIST
 
 ; ---------------------------------------------------------------------------
 ; EDRES -- the keyboard answered.
@@ -336,51 +455,46 @@ SH2:    lda     PHASHL
         rts
 
 ; ---------------------------------------------------------------------------
-; NAMERD -- the username appkey into buffer 1 and its length into LBNLEN.
-; Z set if there is one. Buffer 1 is emptied either way first, so a failed
-; read leaves a blank name rather than whatever it held.
-NAMERD: lda     #PBNAME
+; NAMERD -- the username appkey into buffer 1 and its length into LBNLEN,
+; waiting for each answer. The join's, to put the name back.
+NAMERD: jsr     NAMEMT
+        lda     #AKKEY
+        ldx     #AKMRD
+        jsr     AKOPEN
+        bne     NR9
+        jsr     AKRBEG
+        jsr     AKGO
+        bne     NR9
+        jsr     NAMEPK
+NR9:    jmp     AKCLOSE
+
+; NAMEMT -- buffer 1 selected and emptied, LBNLEN 0: a failed read leaves a
+; blank name rather than whatever it held.
+NAMEMT: lda     #PBNAME
         sta     FNRSEL+FH_PATHO
         jsr     FNWRST
         lda     #0
         sta     LBNLEN
-        lda     #AKKEY
-        ldx     #AKMRD
-        jsr     AKOPEN
-        bne     NRBAD
-        lda     #FNDEVF
-        sta     FNDEV
-        lda     #FNCAKRD
-        sta     FNCMD
-        lda     #0
-        sta     FNNPR
-        jsr     FNBEG
-        jsr     AKGO
-        bne     NRBAD
-        ; The reply is a length word, then the value. C takes any nonzero
-        ; strlen() as a name; a NUL inside it ends it, as strlen() would.
-        lda     FNRPLY+1
-        bne     NRBAD           ; longer than an appkey can be
+        rts
+
+; NAMEPK -- a READ_APPKEY reply into buffer 1, after NAMEMT. The reply is a
+; length word, then the value. C takes any nonzero strlen() as a name; a NUL
+; inside it ends it, as strlen() would.
+NAMEPK: lda     FNRPLY+1
+        bne     NP9             ; longer than an appkey can be
         ldx     #2
         ldy     FNRPLY
-        beq     NRBAD
-NR1:    lda     FNRPLY,x
-        beq     NR2
+        beq     NP9
+NP1:    lda     FNRPLY,x
+        beq     NP2
         jsr     FNWCH
         inx
         dey
-        bne     NR1
-NR2:    dex
+        bne     NP1
+NP2:    dex
         dex
         stx     LBNLEN
-        jsr     AKCLOSE
-        lda     LBNLEN
-        beq     NRNONE
-        lda     #0
-        rts
-NRBAD:  jsr     AKCLOSE
-NRNONE: lda     #$FF
-        rts
+NP9:    rts
 
 ; NAMEWR -- buffer 1, LBNLEN long, into the username appkey. Best effort.
 NAMEWR: lda     #AKKEY
@@ -405,11 +519,22 @@ NAMEWR: lda     #AKKEY
 NW9:    rts
 
 ; AKOPEN -- open appkey (AKCREAT, AKAPP) key A, mode X. 0 if it took.
+AKOPEN: jsr     AKOBEG
+        ; fall into AKGO
+
+; AKGO -- launch and judge: 0 (Z set) if it completed and was ACKed.
+AKGO:   jsr     FNGO
+        bne     AKG9
+        jsr     FNACK
+AKG9:   cmp     #0
+        rts
+
+; AKOBEG -- set up OPEN_APPKEY for key A, mode X, unlaunched.
 ;
 ; THE PAYLOAD IS SIX BYTES AND THE SIXTH IS RESERVED. Sending five leaves the
 ; firmware's transaction_get() blocked waiting for a byte that never arrives,
 ; which reads back as a timeout rather than a protocol error.
-AKOPEN: sta     PTMP
+AKOBEG: sta     PTMP
         txa
         pha
         lda     #FNDEVF
@@ -431,23 +556,21 @@ AKOPEN: sta     PTMP
         sta     FNTX            ; the mode
         lda     #0
         sta     FNTX            ; reserved, and not optional
-        ; fall into AKGO
-
-; AKGO -- launch and judge: 0 (Z set) if it completed and was ACKed.
-AKGO:   jsr     FNGO
-        bne     AKG9
-        jsr     FNACK
-AKG9:   cmp     #0
         rts
 
-AKCLOSE: lda    #FNDEVF
+AKCLOSE: jsr    AKCBEG
+        jmp     FNGO            ; a close that failed is not worth a screen
+
+; AKRBEG, AKCBEG -- set up READ_APPKEY or CLOSE_APPKEY, unlaunched.
+AKRBEG: lda     #FNCAKRD
+        bne     AKB1            ; always
+AKCBEG: lda     #FNCAKCL
+AKB1:   sta     FNCMD
+        lda     #FNDEVF
         sta     FNDEV
-        lda     #FNCAKCL
-        sta     FNCMD
         lda     #0
         sta     FNNPR
-        jsr     FNBEG
-        jmp     FNGO            ; a close that failed is not worth a screen
+        jmp     FNBEG
 
 ; ---------------------------------------------------------------------------
 ; RDHOST -- READ_HOST_SLOTS: eight names of 32 bytes, 256 in all, the first
@@ -512,6 +635,12 @@ MHOST:  lda     #FNDEVF
         lda     CFHOST
         jsr     FNPB
         jmp     FINISH
+
+STITLE: DB      "GAME LOBBY",0
+SSTART: DB      "STARTING..",0
+
+; Row colours: the list screen's, so WELCOME comes up in the same colours.
+        LBRCOLS COLPTH
 
         INCLUDE "fujilib.inc"
 

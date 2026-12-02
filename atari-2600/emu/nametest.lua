@@ -34,6 +34,8 @@ local function kmenu(n)
 end
 
 L.run(function()
+    L.check(L.wait(L.starting, 600, "the start screen"),
+            "STARTING.. is up while the name is looked for")
     L.wait(on_keyboard, 600, "the keyboard on a first run")
     L.frames(10)
     L.expect(0, "YOUR NAME")
