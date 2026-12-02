@@ -16,22 +16,22 @@
 #include "fujiraw.h"
 #include "state.h"
 
-/* Fold a-z to A-Z in place; true if `s` is 2-8 chars of A-Z/0-9. */
-static bool fold_valid(char *s)
+/* Fold a-z to A-Z in place; true if `name` is 2-8 chars of A-Z/0-9. */
+static bool fold_valid(char *name)
 {
-    unsigned char len = (unsigned char)strlen(s);
-    unsigned char i;
-    char c;
+    unsigned char len = (unsigned char)strlen(name);
+    unsigned char idx;
+    char chr;
 
     if (len < 2 || len > NAME_MAX)
         return false;
-    for (i = 0; i < len; i++) {
-        c = s[i];
-        if (c >= 'a' && c <= 'z') {
-            c = (char)(c - 32);
-            s[i] = c;
+    for (idx = 0; idx < len; idx++) {
+        chr = name[idx];
+        if (chr >= 'a' && chr <= 'z') {
+            chr = (char)(chr - 32);
+            name[idx] = chr;
         }
-        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')))
+        if (!((chr >= 'A' && chr <= 'Z') || (chr >= '0' && chr <= '9')))
             return false;
     }
     return true;
@@ -64,9 +64,9 @@ void name_edit(void)
 
 void name_resolve(void)
 {
-    volatile unsigned char *r;
+    volatile unsigned char *src;
     unsigned int len;
-    unsigned char i, try;
+    unsigned char idx, try;
     bool opened = false;
 
     draw_frame();
@@ -79,9 +79,9 @@ void name_resolve(void)
         len = fnraw_appkey_read();
         if (len > NAME_MAX)
             len = NAME_MAX;
-        r = FN_REPLY + 2;       /* past the 2-byte length prefix */
-        for (i = 0; i < len; i++)
-            username[i] = (char)r[i];
+        src = FN_REPLY + 2;       /* past the 2-byte length prefix */
+        for (idx = 0; idx < len; idx++)
+            username[idx] = (char)src[idx];
         username[len] = 0;
         fnraw_appkey_close();
         if (fold_valid(username))

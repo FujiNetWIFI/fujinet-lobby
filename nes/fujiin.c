@@ -42,14 +42,14 @@ unsigned char in_frames(void)
 
 static unsigned char read_event(bool text)
 {
-    unsigned char j, dir = 0, btn;
-    char c;
+    unsigned char joy, dir = 0, btn;
+    char key;
 
     waitvsync();
-    j = joy_read(JOY_1);
+    joy = joy_read(JOY_1);
 
-    if (keyboard && (c = fuji_nes_kbd_getc()) != 0) {
-        switch (c) {
+    if (keyboard && (key = fuji_nes_kbd_getc()) != 0) {
+        switch (key) {
         case FUJI_NES_KEY_UP:    return IN_UP;
         case FUJI_NES_KEY_DOWN:  return IN_DOWN;
         case FUJI_NES_KEY_LEFT:  return IN_LEFT;
@@ -58,18 +58,18 @@ static unsigned char read_event(bool text)
         case FUJI_NES_KEY_ESC:   return text ? IN_ESC : IN_BACK;
         case FUJI_NES_KEY_BS:    return text ? IN_BS : IN_BACK;
         default:
-            if (text && c >= 0x20 && c < 0x7F) {
-                last_char = c;
+            if (text && key >= 0x20 && key < 0x7F) {
+                last_char = key;
                 return IN_CHAR;
             }
             break;
         }
     }
 
-    if (JOY_UP(j))         dir = IN_UP;
-    else if (JOY_DOWN(j))  dir = IN_DOWN;
-    else if (JOY_LEFT(j))  dir = IN_LEFT;
-    else if (JOY_RIGHT(j)) dir = IN_RIGHT;
+    if (JOY_UP(joy))         dir = IN_UP;
+    else if (JOY_DOWN(joy))  dir = IN_DOWN;
+    else if (JOY_LEFT(joy))  dir = IN_LEFT;
+    else if (JOY_RIGHT(joy)) dir = IN_RIGHT;
 
     if (dir != 0) {
         if (dir != last_dir) {
@@ -85,7 +85,7 @@ static unsigned char read_event(bool text)
         last_dir = 0;
     }
 
-    btn = (unsigned char)(j & (JOY_BTN_A_MASK | JOY_BTN_B_MASK | JOY_SELECT_MASK | JOY_START_MASK));
+    btn = (unsigned char)(joy & (JOY_BTN_A_MASK | JOY_BTN_B_MASK | JOY_SELECT_MASK | JOY_START_MASK));
     if (btn != 0 && last_btn == 0) {
         last_btn = btn;
         if (btn & JOY_BTN_A_MASK)  return IN_FIRE;
@@ -101,11 +101,11 @@ static unsigned char read_event(bool text)
 
 /* Every keypress clicks, the way every key on a Family BASIC keyboard does
  * -- auto-repeats included. */
-static unsigned char clicked(unsigned char ev)
+static unsigned char clicked(unsigned char event)
 {
-    if (ev != IN_NONE)
+    if (event != IN_NONE)
         sfx_click();
-    return ev;
+    return event;
 }
 
 unsigned char in_read(void)

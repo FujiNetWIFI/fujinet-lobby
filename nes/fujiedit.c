@@ -33,84 +33,86 @@ char fn_entry[FN_ENTRY_MAX];
 static unsigned char glen;
 static unsigned char gmax;
 static unsigned char gcase;
-static unsigned char gx, gy;
+static unsigned char sel_col, sel_row;
 
 static const char *act_text[ACT_CELLS] = { "CASE", "SPC", "DEL", "OK", "ESC" };
 static const unsigned char act_col[ACT_CELLS] = { 7, 12, 16, 20, 23 };
 
-static char cell_char(unsigned char cx, unsigned char cy)
+static char cell_char(unsigned char cell_col, unsigned char cell_row)
 {
-    char c = (char)(0x20 + cy * GRID_COLS + cx);
+    char chr = (char)(0x20 + cell_row * GRID_COLS + cell_col);
 
-    if (gcase && c >= 'A' && c <= 'Z')
-        c = (char)(c + 0x20);
-    return c;
+    if (gcase && chr >= 'A' && chr <= 'Z')
+        chr = (char)(chr + 0x20);
+    return chr;
 }
 
-static unsigned char grid_screen_row(unsigned char cy)
+static unsigned char grid_screen_row(unsigned char cell_row)
 {
-    return (unsigned char)(GRID_ROW0 + cy * GRID_PITCH);
+    return (unsigned char)(GRID_ROW0 + cell_row * GRID_PITCH);
 }
 
-static void draw_cell(unsigned char cx, unsigned char cy, bool sel)
+static void draw_cell(unsigned char cell_col, unsigned char cell_row, bool sel)
 {
-    disp_char_hi((unsigned char)(GRID_COL0 + cx), grid_screen_row(cy),
-                 cell_char(cx, cy), sel);
+    disp_char_hi((unsigned char)(GRID_COL0 + cell_col),
+                 grid_screen_row(cell_row), cell_char(cell_col, cell_row), sel);
 }
 
 static void draw_grid(void)
 {
-    unsigned char cx, cy;
+    unsigned char cell_col, cell_row;
 
-    for (cy = 0; cy < GRID_ROWS; cy++)
-        for (cx = 0; cx < GRID_COLS; cx++)
-            draw_cell(cx, cy, (bool)(gy == cy && gx == cx));
+    for (cell_row = 0; cell_row < GRID_ROWS; cell_row++)
+        for (cell_col = 0; cell_col < GRID_COLS; cell_col++)
+            draw_cell(cell_col, cell_row,
+                      (bool)(sel_row == cell_row && sel_col == cell_col));
 }
 
 static void draw_actions(void)
 {
-    unsigned char i;
+    unsigned char idx;
 
-    for (i = 0; i < ACT_CELLS; i++)
-        disp_at_hi(act_col[i], ACT_ROW, act_text[i],
-                   (bool)(gy == GRID_ROWS && gx == i));
+    for (idx = 0; idx < ACT_CELLS; idx++)
+        disp_at_hi(act_col[idx], ACT_ROW, act_text[idx],
+                   (bool)(sel_row == GRID_ROWS && sel_col == idx));
 }
 
 static void draw_value(void)
 {
     unsigned char start = 0;
-    unsigned char i;
+    unsigned char idx;
 
     if (glen > VALUE_W - 1)
         start = (unsigned char)(glen - (VALUE_W - 1));
 
     disp_row_clear(VALUE_ROW);
-    for (i = 0; (unsigned char)(start + i) < glen; i++)
-        disp_char((unsigned char)(VALUE_COL + i), VALUE_ROW, fn_entry[start + i]);
-    disp_cursor_at((unsigned char)(VALUE_COL + i), VALUE_ROW);
+    for (idx = 0; (unsigned char)(start + idx) < glen; idx++)
+        disp_char((unsigned char)(VALUE_COL + idx), VALUE_ROW,
+                  fn_entry[start + idx]);
+    disp_cursor_at((unsigned char)(VALUE_COL + idx), VALUE_ROW);
 }
 
-static void move_to(unsigned char nx, unsigned char ny)
+static void move_to(unsigned char new_col, unsigned char new_row)
 {
-    if (gy == GRID_ROWS)
-        disp_at_hi(act_col[gx], ACT_ROW, act_text[gx], false);
+    if (sel_row == GRID_ROWS)
+        disp_at_hi(act_col[sel_col], ACT_ROW, act_text[sel_col], false);
     else
-        draw_cell(gx, gy, false);
+        draw_cell(sel_col, sel_row, false);
 
-    gx = nx;
-    gy = ny;
+    sel_col = new_col;
+    sel_row = new_row;
 
-    if (gy == GRID_ROWS)
-        disp_at_hi(act_col[gx], ACT_ROW, act_text[gx], true);
+    if (sel_row == GRID_ROWS)
+        disp_at_hi(act_col[sel_col], ACT_ROW, act_text[sel_col], true);
     else
-        draw_cell(gx, gy, true);
+        draw_cell(sel_col, sel_row, true);
 }
 
-static void type_char(char c)
+static void type_char(char chr)
 {
     if (glen >= gmax)
         return;
-    fn_entry[glen++] = c;
+    fn_entry[glen++] = chr;
     fn_entry[glen] = '\0';
     draw_value();
 }
@@ -127,10 +129,10 @@ static void backspace(void)
 static bool edit_loop(void)
 {
     for (;;) {
-        unsigned char ev = in_read_text();
+        unsigned char event = in_read_text();
 
         disp_cursor_tick();
-        switch (ev) {
+        switch (event) {
         case IN_NONE:
             break;
 
@@ -147,39 +149,40 @@ static bool edit_loop(void)
             return false;
 
         case IN_UP:
-            if (gy == GRID_ROWS)
-                move_to((unsigned char)(gx * 3 + 1), GRID_ROWS - 1);
-            else if (gy > 0)
-                move_to(gx, (unsigned char)(gy - 1));
+            if (sel_row == GRID_ROWS)
+                move_to((unsigned char)(sel_col * 3 + 1), GRID_ROWS - 1);
+            else if (sel_row > 0)
+                move_to(sel_col, (unsigned char)(sel_row - 1));
             break;
 
         case IN_DOWN:
-            if (gy < GRID_ROWS - 1)
-                move_to(gx, (unsigned char)(gy + 1));
-            else if (gy == GRID_ROWS - 1)
-                move_to((unsigned char)(gx * ACT_CELLS / GRID_COLS), GRID_ROWS);
+            if (sel_row < GRID_ROWS - 1)
+                move_to(sel_col, (unsigned char)(sel_row + 1));
+            else if (sel_row == GRID_ROWS - 1)
+                move_to((unsigned char)(sel_col * ACT_CELLS / GRID_COLS),
+                        GRID_ROWS);
             break;
 
         case IN_LEFT:
-            if (gx > 0)
-                move_to((unsigned char)(gx - 1), gy);
+            if (sel_col > 0)
+                move_to((unsigned char)(sel_col - 1), sel_row);
             break;
 
         case IN_RIGHT:
-            if (gy == GRID_ROWS) {
-                if (gx + 1 < ACT_CELLS)
-                    move_to((unsigned char)(gx + 1), gy);
-            } else if (gx + 1 < GRID_COLS) {
-                move_to((unsigned char)(gx + 1), gy);
+            if (sel_row == GRID_ROWS) {
+                if (sel_col + 1 < ACT_CELLS)
+                    move_to((unsigned char)(sel_col + 1), sel_row);
+            } else if (sel_col + 1 < GRID_COLS) {
+                move_to((unsigned char)(sel_col + 1), sel_row);
             }
             break;
 
         case IN_FIRE:
-            if (gy < GRID_ROWS) {
-                type_char(cell_char(gx, gy));
+            if (sel_row < GRID_ROWS) {
+                type_char(cell_char(sel_col, sel_row));
                 break;
             }
-            switch (gx) {
+            switch (sel_col) {
             case 0:
                 gcase = (unsigned char)(gcase ^ 1);
                 draw_grid();
@@ -214,7 +217,7 @@ static bool edit_loop(void)
 
 bool fn_edit(const char *title, unsigned char maxlen)
 {
-    bool ok;
+    bool accepted;
 
     if (maxlen > FN_ENTRY_MAX - 1)
         maxlen = FN_ENTRY_MAX - 1;
@@ -222,8 +225,8 @@ bool fn_edit(const char *title, unsigned char maxlen)
     fn_entry[maxlen] = '\0';
     glen = (unsigned char)strlen(fn_entry);
     gcase = 0;
-    gx = 0;
-    gy = 2;
+    sel_col = 0;
+    sel_row = 2;
 
     disp_cls();
     disp_at(IN_L, TITLE_ROW, title);
@@ -239,7 +242,7 @@ bool fn_edit(const char *title, unsigned char maxlen)
     draw_actions();
     draw_value();
 
-    ok = edit_loop();
+    accepted = edit_loop();
     disp_cursor_off();
-    return ok;
+    return accepted;
 }

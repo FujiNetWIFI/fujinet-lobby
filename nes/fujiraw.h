@@ -26,10 +26,10 @@
 void fnraw_begin(unsigned char device, unsigned char cmd);
 /* One parameter; `count` is the running parameter count including this one.
  * Parameters ride the TX stream as {size, value bytes little-endian}. */
-void fnraw_param8(unsigned char v, unsigned char count);
-void fnraw_param16(unsigned int v, unsigned char count);
-void fnraw_tx_str(const char *s);
-void fnraw_tx_padded(const char *s, unsigned int total);
+void fnraw_param8(unsigned char value, unsigned char count);
+void fnraw_param16(unsigned int value, unsigned char count);
+void fnraw_tx_str(const char *str);
+void fnraw_tx_padded(const char *str, unsigned int total);
 bool fnraw_finish(void);
 bool fnraw_reply_ok(void);
 
@@ -57,8 +57,8 @@ bool fnraw_appkey_open(unsigned char key, unsigned char mode);
 /* READ_APPKEY leaves the reply in the window: a 2-byte little-endian length,
  * then the key data at FN_REPLY + 2. Returns that length (0 on failure). */
 unsigned int fnraw_appkey_read(void);
-/* Writes strlen(s) bytes -- no NUL, no padding. */
-bool fnraw_appkey_write(const char *s);
+/* Writes strlen(str) bytes -- no NUL, no padding. */
+bool fnraw_appkey_write(const char *str);
 void fnraw_appkey_close(void);              /* best effort */
 
 #endif /* FUJIRAW_H */

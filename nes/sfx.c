@@ -7,7 +7,7 @@
 
 #include "sfx.h"
 
-#define APUREG(a)     (*(volatile unsigned char *)(a))
+#define APUREG(addr)     (*(volatile unsigned char *)(addr))
 #define SQ1_VOL    APUREG(0x4000)
 #define SQ1_SWEEP  APUREG(0x4001)
 #define SQ1_LO     APUREG(0x4002)
@@ -21,9 +21,9 @@
 /* The arpeggio's triangle periods: C4 E4 G4 C5. */
 static const unsigned char accept_notes[4] = { 0xD4, 0xA8, 0x8D, 0x69 };
 
-static void frames(unsigned char n)
+static void frames(unsigned char count)
 {
-    while (n--)
+    while (count--)
         waitvsync();
 }
 
@@ -47,10 +47,10 @@ static void tone_on(void)
 
 void sfx_click(void)
 {
-    unsigned char i;
+    unsigned char spin;
 
     tone_on();
-    for (i = 0; i < 100; i++)   /* about 0.7 ms */
+    for (spin = 0; spin < 100; spin++)   /* about 0.7 ms */
         ;
     SND_CHN = 0x00;
 }
@@ -64,12 +64,12 @@ void sfx_beep(void)
 
 void sfx_accept(void)
 {
-    unsigned char i;
+    unsigned char note;
 
     SND_CHN = 0x04;
-    for (i = 0; i < sizeof accept_notes; i++) {
+    for (note = 0; note < sizeof accept_notes; note++) {
         TRI_LINEAR = 0x08;      /* the linear counter ends each note */
-        TRI_LO = accept_notes[i];
+        TRI_LO = accept_notes[note];
         TRI_HI = 0x08;
         frames(2);
     }

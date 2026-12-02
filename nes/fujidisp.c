@@ -25,17 +25,17 @@ static unsigned char blink;     /* frames into the 24-frame blink */
 
 static unsigned char bar_last[DISP_COLS];
 
-static char clean(char c)
+static char clean(char chr)
 {
-    return (c < 32 || c > 126) ? ' ' : c;
+    return (chr < 32 || chr > 126) ? ' ' : chr;
 }
 
 void disp_init(void)
 {
-    unsigned char i;
+    unsigned char idx;
 
-    for (i = 0; i < 4; i++)
-        disp_pal_set(i, palette[i]);
+    for (idx = 0; idx < 4; idx++)
+        disp_pal_set(idx, palette[idx]);
     revers(0);
     disp_cls();
 }
@@ -56,80 +56,82 @@ void disp_row_clear(unsigned char row)
     memset(&shadow[row][IN_L], ' ', IN_W);
 }
 
-void disp_at_hi(unsigned char col, unsigned char row, const char *s, bool hi)
+void disp_at_hi(unsigned char col, unsigned char row, const char *str,
+                bool highlight)
 {
     if (row >= DISP_ROWS || col > IN_R)
         return;
-    revers(hi ? 1 : 0);
+    revers(highlight ? 1 : 0);
     gotoxy(col, row);
-    while (*s && col <= IN_R) {
-        char c = clean(*s++);
+    while (*str && col <= IN_R) {
+        char chr = clean(*str++);
 
-        cputc(c);
-        shadow[row][col++] = c;
+        cputc(chr);
+        shadow[row][col++] = chr;
     }
     revers(0);
 }
 
-void disp_at(unsigned char col, unsigned char row, const char *s)
+void disp_at(unsigned char col, unsigned char row, const char *str)
 {
-    disp_at_hi(col, row, s, false);
+    disp_at_hi(col, row, str, false);
 }
 
-void disp_char_hi(unsigned char col, unsigned char row, char c, bool hi)
+void disp_char_hi(unsigned char col, unsigned char row, char chr,
+                  bool highlight)
 {
     if (row >= DISP_ROWS || col > IN_R)
         return;
-    c = clean(c);
-    revers(hi ? 1 : 0);
-    cputcxy(col, row, c);
+    chr = clean(chr);
+    revers(highlight ? 1 : 0);
+    cputcxy(col, row, chr);
     revers(0);
-    shadow[row][col] = c;
+    shadow[row][col] = chr;
 }
 
-void disp_char(unsigned char col, unsigned char row, char c)
+void disp_char(unsigned char col, unsigned char row, char chr)
 {
-    disp_char_hi(col, row, c, false);
+    disp_char_hi(col, row, chr, false);
 }
 
-void disp_tile(unsigned char col, unsigned char row, unsigned char t)
+void disp_tile(unsigned char col, unsigned char row, unsigned char tile)
 {
     if (row >= DISP_ROWS || col >= DISP_COLS)
         return;
     revers(0);
-    cputcxy(col, row, (char)t);
-    shadow[row][col] = (char)t;
+    cputcxy(col, row, (char)tile);
+    shadow[row][col] = (char)tile;
 }
 
-void disp_box(unsigned char l, unsigned char t, unsigned char r,
-              unsigned char b, const char *title)
+void disp_box(unsigned char left, unsigned char top, unsigned char right,
+              unsigned char bottom, const char *title)
 {
-    unsigned char i;
+    unsigned char idx;
 
-    disp_tile(l, t, T_TL);
-    disp_tile(r, t, T_TR);
-    disp_tile(l, b, T_BL);
-    disp_tile(r, b, T_BR);
-    for (i = (unsigned char)(l + 1); i < r; i++) {
-        disp_tile(i, t, T_HLINE);
-        disp_tile(i, b, T_HLINE);
+    disp_tile(left, top, T_TL);
+    disp_tile(right, top, T_TR);
+    disp_tile(left, bottom, T_BL);
+    disp_tile(right, bottom, T_BR);
+    for (idx = (unsigned char)(left + 1); idx < right; idx++) {
+        disp_tile(idx, top, T_HLINE);
+        disp_tile(idx, bottom, T_HLINE);
     }
-    for (i = (unsigned char)(t + 1); i < b; i++) {
-        disp_tile(l, i, T_VLINE);
-        disp_tile(r, i, T_VLINE);
+    for (idx = (unsigned char)(top + 1); idx < bottom; idx++) {
+        disp_tile(left, idx, T_VLINE);
+        disp_tile(right, idx, T_VLINE);
     }
     if (title) {
         unsigned char len = (unsigned char)strlen(title);
-        unsigned char span = (unsigned char)(r - l - 1);
-        unsigned char at;
+        unsigned char span = (unsigned char)(right - left - 1);
+        unsigned char pos;
 
         if (len + 2 > span)
             len = (unsigned char)(span - 2);
-        at = (unsigned char)(l + 1 + (span - len - 2) / 2);
-        disp_char(at, t, ' ');
-        for (i = 0; i < len; i++)
-            disp_char((unsigned char)(at + 1 + i), t, title[i]);
-        disp_char((unsigned char)(at + 1 + len), t, ' ');
+        pos = (unsigned char)(left + 1 + (span - len - 2) / 2);
+        disp_char(pos, top, ' ');
+        for (idx = 0; idx < len; idx++)
+            disp_char((unsigned char)(pos + 1 + idx), top, title[idx]);
+        disp_char((unsigned char)(pos + 1 + len), top, ' ');
     }
 }
 
@@ -139,16 +141,16 @@ void disp_frame(const char *title)
     disp_box(FRAME_L, FRAME_T, FRAME_R, FRAME_B, title);
 }
 
-void disp_row_invert(unsigned char row, bool on)
+void disp_row_invert(unsigned char row, bool inverted)
 {
-    unsigned char i;
+    unsigned char col;
 
     if (row >= DISP_ROWS)
         return;
-    revers(on ? 1 : 0);
+    revers(inverted ? 1 : 0);
     gotoxy(IN_L, row);
-    for (i = IN_L; i <= IN_R; i++)
-        cputc(shadow[row][i]);
+    for (col = IN_L; col <= IN_R; col++)
+        cputc(shadow[row][col]);
     revers(0);
 }
 
@@ -160,25 +162,25 @@ void disp_bar_reset(void)
 void disp_bar(unsigned char col, unsigned char row, unsigned char cells,
               unsigned char num, unsigned char den)
 {
-    unsigned int px;
-    unsigned char i, t;
+    unsigned int pixels;
+    unsigned char idx, tile;
 
     if (den == 0)
         den = 1;
     if (num > den)
         num = den;
-    px = (unsigned int)num * (unsigned int)(cells * 8u) / den;
-    for (i = 0; i < cells && i < DISP_COLS; i++) {
-        if (px >= 8) {
-            t = T_BAR0 + 8;
-            px -= 8;
+    pixels = (unsigned int)num * (unsigned int)(cells * 8u) / den;
+    for (idx = 0; idx < cells && idx < DISP_COLS; idx++) {
+        if (pixels >= 8) {
+            tile = T_BAR0 + 8;
+            pixels -= 8;
         } else {
-            t = (unsigned char)(T_BAR0 + px);
-            px = 0;
+            tile = (unsigned char)(T_BAR0 + pixels);
+            pixels = 0;
         }
-        if (bar_last[i] != t) {
-            bar_last[i] = t;
-            disp_tile((unsigned char)(col + i), row, t);
+        if (bar_last[idx] != tile) {
+            bar_last[idx] = tile;
+            disp_tile((unsigned char)(col + idx), row, tile);
         }
     }
 }
@@ -222,26 +224,26 @@ void disp_cursor_off(void)
     cur_on = false;
 }
 
-void disp_at_u16(unsigned char col, unsigned char row, unsigned int v)
+void disp_at_u16(unsigned char col, unsigned char row, unsigned int value)
 {
     char buf[6];
-    unsigned char i = 5;
+    unsigned char pos = 5;
 
     buf[5] = '\0';
     do {
-        buf[--i] = (char)('0' + (v % 10u));
-        v /= 10u;
-    } while (v != 0 && i != 0);
-    disp_at(col, row, buf + i);
+        buf[--pos] = (char)('0' + (value % 10u));
+        value /= 10u;
+    } while (value != 0 && pos != 0);
+    disp_at(col, row, buf + pos);
 }
 
-void disp_at_hex8(unsigned char col, unsigned char row, unsigned char v)
+void disp_at_hex8(unsigned char col, unsigned char row, unsigned char value)
 {
     static const char hex[] = "0123456789ABCDEF";
     char buf[3];
 
-    buf[0] = hex[(v >> 4) & 0x0F];
-    buf[1] = hex[v & 0x0F];
+    buf[0] = hex[(value >> 4) & 0x0F];
+    buf[1] = hex[value & 0x0F];
     buf[2] = '\0';
     disp_at(col, row, buf);
 }

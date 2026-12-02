@@ -61,7 +61,7 @@ static unsigned long shown_tot, shown_got;
 static void boot_bytes(unsigned long got, unsigned long tot)
 {
     char txt[9];
-    unsigned char n;
+    unsigned char digits;
 
     if (tot != shown_tot) {
         shown_tot = tot;
@@ -81,12 +81,12 @@ static void boot_bytes(unsigned long got, unsigned long tot)
         return;
     shown_got = got;
     ultoa(got, txt, 10);
-    n = (unsigned char)strlen(txt);
-    if (n > tot_len)
-        n = tot_len;
-    disp_at((unsigned char)(got_col + tot_len - n), BYTES_ROW, txt);
-    while (n < tot_len)
-        disp_char((unsigned char)(got_col + tot_len - 1 - n++), BYTES_ROW,
+    digits = (unsigned char)strlen(txt);
+    if (digits > tot_len)
+        digits = tot_len;
+    disp_at((unsigned char)(got_col + tot_len - digits), BYTES_ROW, txt);
+    while (digits < tot_len)
+        disp_char((unsigned char)(got_col + tot_len - 1 - digits++), BYTES_ROW,
                   ' ');
 }
 
@@ -99,19 +99,19 @@ static void boot_pct(unsigned char pct)
             PCT_ROW, "%");
 }
 
-static void clipped(unsigned char col, unsigned char row, const char *s)
+static void clipped(unsigned char col, unsigned char row, const char *str)
 {
-    unsigned char i;
+    unsigned char idx;
 
-    for (i = 0; col + i <= IN_R && s[i] != 0; i++)
-        disp_char((unsigned char)(col + i), row, s[i]);
+    for (idx = 0; col + idx <= IN_R && str[idx] != 0; idx++)
+        disp_char((unsigned char)(col + idx), row, str[idx]);
 }
 
-static void boot_screen(const Room *rm, const char *host, const char *path)
+static void boot_screen(const Room *room, const char *host, const char *path)
 {
     disp_frame("LOADING");
-    clipped(IN_L, GAME_ROW, rm->game);
-    clipped(IN_L + 1, ROOM_ROW, rm->server);
+    clipped(IN_L, GAME_ROW, room->game);
+    clipped(IN_L + 1, ROOM_ROW, room->server);
     disp_at(IN_L, HOST_ROW, "FROM");
     clipped(IN_L + 5, HOST_ROW, host);
     clipped(IN_L + 5, PATH_ROW, path);
@@ -136,7 +136,7 @@ static void load_error(unsigned char code)
  * row here -- the legend row is the frame's bottom edge. */
 static void boot_mount_swap(void)
 {
-    unsigned char pct = 0, want, st;
+    unsigned char pct = 0, want, boot_state;
     bool acked = false;
     unsigned int frames = 0;
 
@@ -150,8 +150,8 @@ static void boot_mount_swap(void)
     for (;;) {
         unsigned char now;
 
-        st = fuji_nes_boot_state();
-        if (st == FUJI_NES_BOOT_FAILED) {
+        boot_state = fuji_nes_boot_state();
+        if (boot_state == FUJI_NES_BOOT_FAILED) {
             load_error(fuji_nes_boot_error());
             return;
         }
@@ -162,10 +162,10 @@ static void boot_mount_swap(void)
                 return;
             }
         }
-        if (acked && st == FUJI_NES_BOOT_READY)
+        if (acked && boot_state == FUJI_NES_BOOT_READY)
             break;
         if (++frames > MOUNT_FRAMES) {
-            load_error(st);
+            load_error(boot_state);
             return;
         }
         now = fuji_nes_boot_percent();
@@ -199,33 +199,33 @@ static void refuse(const char *why)
 
 void st_boot(void)
 {
-    const Room *rm = &rooms[cur];
-    unsigned char i, host_start, slash;
+    const Room *room = &rooms[cur];
+    unsigned char idx, host_start, slash;
 
     state = ST_LIST;            /* every failure path resumes the list */
 
     /* A record with game_type 0 has nothing valid to hand off via appkey --
      * refuse to boot it, same as main.c's mount(). */
-    if (rm->game_type == 0) {
+    if (room->game_type == 0) {
         refuse("?NOT A GAME ROOM");
         return;
     }
 
     /* Strip a leading scheme ("tnfs://", ...) if present -- assume TNFS
      * otherwise -- then split host from path at the first '/'. */
-    strcpy(boot_copy, rm->client_url);
+    strcpy(boot_copy, room->client_url);
     host_start = 0;
-    for (i = 0; boot_copy[i] != 0; i++) {
-        if (boot_copy[i] == ':' && boot_copy[i + 1] == '/'
-            && boot_copy[i + 2] == '/') {
-            host_start = (unsigned char)(i + 3);
+    for (idx = 0; boot_copy[idx] != 0; idx++) {
+        if (boot_copy[idx] == ':' && boot_copy[idx + 1] == '/'
+            && boot_copy[idx + 2] == '/') {
+            host_start = (unsigned char)(idx + 3);
             break;
         }
     }
     slash = 0xFF;
-    for (i = host_start; boot_copy[i] != 0; i++) {
-        if (boot_copy[i] == '/') {
-            slash = i;
+    for (idx = host_start; boot_copy[idx] != 0; idx++) {
+        if (boot_copy[idx] == '/') {
+            slash = idx;
             break;
         }
     }
@@ -235,7 +235,7 @@ void st_boot(void)
     }
     boot_copy[slash] = 0;       /* NUL-terminate the host in place */
 
-    boot_screen(rm, boot_copy + host_start, boot_copy + slash + 1);
+    boot_screen(room, boot_copy + host_start, boot_copy + slash + 1);
 
     status_line("SETTING HOST...");
     if (!fnraw_write_host_slot(HOST_SLOTS - 1, boot_copy + host_start)) {
@@ -256,8 +256,8 @@ void st_boot(void)
      * server to connect to. Failure is tolerated -- boot anyway, matching
      * intv. Before the mount: nothing after MOUNT_IMAGE runs on this side
      * but the progress loop. */
-    if (fnraw_appkey_open(rm->game_type, 1)) {
-        fnraw_appkey_write(rm->server_url);
+    if (fnraw_appkey_open(room->game_type, 1)) {
+        fnraw_appkey_write(room->server_url);
         fnraw_appkey_close();
     }
 

@@ -43,29 +43,31 @@
 
 void disp_init(void);
 void disp_cls(void);
-/* Write `s` at (col,row), clipped at IN_R. Not NUL-padded: whatever was
+/* Write `str` at (col,row), clipped at IN_R. Not NUL-padded: whatever was
  * there stays, so callers that need a clean row call disp_row_clear first. */
-void disp_at(unsigned char col, unsigned char row, const char *s);
+void disp_at(unsigned char col, unsigned char row, const char *str);
 /* Blank IN_L..IN_R of a row. */
 void disp_row_clear(unsigned char row);
 /* One character. Used to paint names straight out of the cartridge's reply
  * window, which is volatile and therefore not a `const char *`. */
-void disp_char(unsigned char col, unsigned char row, char c);
-void disp_at_hi(unsigned char col, unsigned char row, const char *s, bool hi);
-void disp_char_hi(unsigned char col, unsigned char row, char c, bool hi);
+void disp_char(unsigned char col, unsigned char row, char chr);
+void disp_at_hi(unsigned char col, unsigned char row, const char *str,
+                bool highlight);
+void disp_char_hi(unsigned char col, unsigned char row, char chr,
+                  bool highlight);
 /* A raw tile, anywhere on screen: the frame, cursor and bar pieces. */
-void disp_tile(unsigned char col, unsigned char row, unsigned char t);
+void disp_tile(unsigned char col, unsigned char row, unsigned char tile);
 
 /* A double-line box with `title` (or none) centred in its top edge. */
-void disp_box(unsigned char l, unsigned char t, unsigned char r,
-              unsigned char b, const char *title);
+void disp_box(unsigned char left, unsigned char top, unsigned char right,
+              unsigned char bottom, const char *title);
 /* cls + the full-screen menu frame. */
 void disp_frame(const char *title);
 
 /* Turn IN_L..IN_R of a row reverse video or back again: the selection bar.
  * The row is repainted from the shadow, so it costs no VRAM read-back and no
  * network traffic. Idempotent in both directions. */
-void disp_row_invert(unsigned char row, bool on);
+void disp_row_invert(unsigned char row, bool inverted);
 
 /* A `cells`-wide progress bar at (col,row) showing num/den, to the pixel.
  * Only the cells that changed since the last call are rewritten; call
@@ -82,7 +84,7 @@ void disp_cursor_tick(void);
 void disp_cursor_off(void);
 
 /* Right-aligned unsigned decimal, for lengths and error codes. */
-void disp_at_u16(unsigned char col, unsigned char row, unsigned int v);
-void disp_at_hex8(unsigned char col, unsigned char row, unsigned char v);
+void disp_at_u16(unsigned char col, unsigned char row, unsigned int value);
+void disp_at_hex8(unsigned char col, unsigned char row, unsigned char value);
 
 #endif /* FUJIDISP_H */

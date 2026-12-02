@@ -40,19 +40,19 @@ extern Room rooms[LIST_ROWS];    /* those rooms, in draw order */
 extern char username[NAME_MAX + 1];
 
 /* lobby.c */
-void status_line(const char *s);            /* STATUS_ROW, cleared first */
+void status_line(const char *str);          /* STATUS_ROW, cleared first */
 void fail(const char *what);                /* "?WHAT ERROR xx" + BEEP */
 void fail_code(const char *what, unsigned char code); /* ...a given code */
 void draw_frame(void);                      /* cls + frame + rules + name */
 void draw_legend(void);                     /* the buttons, in the bottom edge */
-void wait_frames(unsigned char n);          /* n vblanks, input ignored */
+void wait_frames(unsigned char count);      /* count vblanks, input ignored */
 
 /* One screen per state; each draws itself, runs its own event loop, and
  * returns once it has set `state` to something else. */
 void st_list(void);
 void st_boot(void);                         /* boots rooms[cur]; returns only
-                                               on failure, state back to
-                                               ST_LIST */
+                                               on failure, with the state
+                                               set back to ST_LIST */
 
 /* st_name.c -- blocking, no state of their own */
 void name_resolve(void);                    /* appkey -> username, or editor */

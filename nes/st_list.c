@@ -33,82 +33,82 @@ static unsigned char rec_row[LIST_ROWS];
 
 static unsigned char same_game(void)
 {
-    volatile unsigned char *r = FN_REPLY;
-    unsigned char j;
+    volatile unsigned char *reply = FN_REPLY;
+    unsigned char idx;
 
-    for (j = 0; j < GAME_FIELD; j++)
-        if ((unsigned char)prevgame[j] != r[REC_GAME + j])
+    for (idx = 0; idx < GAME_FIELD; idx++)
+        if ((unsigned char)prevgame[idx] != reply[REC_GAME + idx])
             return 0;
     return 1;
 }
 
 static void save_prevgame(void)
 {
-    volatile unsigned char *r = FN_REPLY;
-    unsigned char j;
+    volatile unsigned char *reply = FN_REPLY;
+    unsigned char idx;
 
-    for (j = 0; j < GAME_FIELD; j++)
-        prevgame[j] = (char)r[REC_GAME + j];
+    for (idx = 0; idx < GAME_FIELD; idx++)
+        prevgame[idx] = (char)reply[REC_GAME + idx];
 }
 
 /* A wire string field, out of the window and always NUL-terminated. */
 static void copy_field(char *dst, unsigned char off, unsigned char len)
 {
-    volatile unsigned char *r = FN_REPLY + off;
-    unsigned char j;
+    volatile unsigned char *src = FN_REPLY + off;
+    unsigned char idx;
 
-    for (j = 0; j < (unsigned char)(len - 1); j++)
-        dst[j] = (char)r[j];
+    for (idx = 0; idx < (unsigned char)(len - 1); idx++)
+        dst[idx] = (char)src[idx];
     dst[len - 1] = 0;
 }
 
-/* The record in the window, into rooms[n], before the next READ repaints
+/* The record in the window, into rooms[idx], before the next READ repaints
  * it. */
-static void keep_room(unsigned char n)
+static void keep_room(unsigned char idx)
 {
-    volatile unsigned char *r = FN_REPLY;
-    Room *rm = &rooms[n];
+    volatile unsigned char *reply = FN_REPLY;
+    Room *room = &rooms[idx];
 
-    rm->game_type = r[REC_GAMETYPE];
-    rm->players = r[REC_PLAYERS];
-    rm->max_players = r[REC_MAXPLAYERS];
-    copy_field(rm->game, REC_GAME, GAME_FIELD);
-    copy_field(rm->server, REC_SERVER, SERVER_FIELD);
-    copy_field(rm->region, REC_REGION, REGION_FIELD);
-    copy_field(rm->server_url, REC_SERVERURL, URL_FIELD);
-    copy_field(rm->client_url, REC_CLIENTURL, URL_FIELD);
+    room->game_type = reply[REC_GAMETYPE];
+    room->players = reply[REC_PLAYERS];
+    room->max_players = reply[REC_MAXPLAYERS];
+    copy_field(room->game, REC_GAME, GAME_FIELD);
+    copy_field(room->server, REC_SERVER, SERVER_FIELD);
+    copy_field(room->region, REC_REGION, REGION_FIELD);
+    copy_field(room->server_url, REC_SERVERURL, URL_FIELD);
+    copy_field(room->client_url, REC_CLIENTURL, URL_FIELD);
 }
 
 /* "players/max" right-flushed ending at PLAYERS_END, each clamped to 0-99
  * so the worst case ("99/99") never collides with the room name. Built right
  * to left -- no itoa, no buffer. */
-static void draw_players(unsigned char row, const Room *rm)
+static void draw_players(unsigned char row, const Room *room)
 {
-    unsigned char p = rm->players;
-    unsigned char m = rm->max_players;
+    unsigned char seated = room->players;
+    unsigned char seats = room->max_players;
     unsigned char col = PLAYERS_END;
 
-    if (p > 99)
-        p = 99;
-    if (m > 99)
-        m = 99;
-    disp_char(col--, row, (char)('0' + m % 10));
-    if (m >= 10)
-        disp_char(col--, row, (char)('0' + m / 10));
+    if (seated > 99)
+        seated = 99;
+    if (seats > 99)
+        seats = 99;
+    disp_char(col--, row, (char)('0' + seats % 10));
+    if (seats >= 10)
+        disp_char(col--, row, (char)('0' + seats / 10));
     disp_char(col--, row, '/');
-    disp_char(col--, row, (char)('0' + p % 10));
-    if (p >= 10)
-        disp_char(col, row, (char)('0' + p / 10));
+    disp_char(col--, row, (char)('0' + seated % 10));
+    if (seated >= 10)
+        disp_char(col, row, (char)('0' + seated / 10));
 }
 
-/* A string clipped to `n` columns. */
+/* A string clipped to `width` columns. */
 static void draw_clipped(unsigned char col, unsigned char row,
-                         const char *s, unsigned char n)
+                         const char *str, unsigned char width)
 {
-    unsigned char i;
+    unsigned char idx;
 
-    for (i = 0; i < n && s[i] != 0; i++)
-        disp_char((unsigned char)(col + i), row, s[i]);
+    for (idx = 0; idx < width && str[idx] != 0; idx++)
+        disp_char((unsigned char)(col + idx), row, str[idx]);
 }
 
 /* The panel: the selected room's name in full (the list row clips it), then
@@ -117,32 +117,32 @@ static void draw_clipped(unsigned char col, unsigned char row,
  * traffic. */
 static void panel_draw(void)
 {
-    const Room *rm;
-    const char *u;
-    unsigned char i, c;
-    char ch;
+    const Room *room;
+    const char *where;
+    unsigned char idx, col;
+    char letter;
 
     disp_row_clear(PANEL_ROW);
     disp_row_clear(PANEL_ROW + 1);
     if (nrows == 0)
         return;
-    rm = &rooms[cur];
+    room = &rooms[cur];
 
-    draw_clipped(IN_L, PANEL_ROW, rm->server, IN_W);
+    draw_clipped(IN_L, PANEL_ROW, room->server, IN_W);
 
-    c = IN_L;
-    for (i = 0; rm->region[i] != 0; i++) {
-        ch = rm->region[i];
-        if (ch >= 'a' && ch <= 'z')
-            ch = (char)(ch - 32);
-        disp_char(c++, PANEL_ROW + 1, ch);
+    col = IN_L;
+    for (idx = 0; room->region[idx] != 0; idx++) {
+        letter = room->region[idx];
+        if (letter >= 'a' && letter <= 'z')
+            letter = (char)(letter - 32);
+        disp_char(col++, PANEL_ROW + 1, letter);
     }
-    if (c != IN_L)
-        c++;
-    u = strstr(rm->client_url, "://");
-    u = u ? u + 3 : rm->client_url;
-    draw_clipped(c, (unsigned char)(PANEL_ROW + 1), u,
-                 (unsigned char)(IN_R + 1 - c));
+    if (col != IN_L)
+        col++;
+    where = strstr(room->client_url, "://");
+    where = where ? where + 3 : room->client_url;
+    draw_clipped(col, (unsigned char)(PANEL_ROW + 1), where,
+                 (unsigned char)(IN_R + 1 - col));
 }
 
 /* Would a record whose header-need is `hdr` still fit at `row`? A header
@@ -165,8 +165,8 @@ static unsigned char rec_fits(unsigned char hdr, unsigned char row)
  * the render-time floor keeps the display sane. */
 static void count_pages(void)
 {
-    volatile unsigned char *r;
-    unsigned char total, i, row, drawn, hdr;
+    volatile unsigned char *reply;
+    unsigned char total, idx, row, drawn, hdr;
 
     pages = 1;
     if (!netraw_lobby_open(0, 255))
@@ -175,12 +175,12 @@ static void count_pages(void)
         netraw_close();
         return;
     }
-    r = FN_REPLY;
-    total = r[0];
+    reply = FN_REPLY;
+    total = reply[0];
 
     row = LIST_TOP;
     drawn = 0;
-    for (i = 0; i < total; i++) {
+    for (idx = 0; idx < total; idx++) {
         if (netraw_read(REC_STRIDE) < REC_STRIDE)
             break;
         hdr = (drawn == 0) || !same_game();
@@ -201,15 +201,15 @@ static void count_pages(void)
 
 static void label_draw(void)
 {
-    unsigned char c = 18;
+    unsigned char col = 18;
 
     disp_row_clear(LABEL_ROW);
     disp_at(IN_L, LABEL_ROW, "GAME/ROOM");
-    disp_at(c - 5, LABEL_ROW, "PAGE");
-    disp_at_u16(c, LABEL_ROW, (unsigned int)(page_depth + 1));
-    c = (unsigned char)(c + ((page_depth + 1 >= 10) ? 2 : 1));
-    disp_char(c, LABEL_ROW, '/');
-    disp_at_u16((unsigned char)(c + 1), LABEL_ROW, pages);
+    disp_at(col - 5, LABEL_ROW, "PAGE");
+    disp_at_u16(col, LABEL_ROW, (unsigned int)(page_depth + 1));
+    col = (unsigned char)(col + ((page_depth + 1 >= 10) ? 2 : 1));
+    disp_char(col, LABEL_ROW, '/');
+    disp_at_u16((unsigned char)(col + 1), LABEL_ROW, pages);
     disp_at(IN_R - 3, LABEL_ROW, "PLRS");
 }
 
@@ -218,8 +218,8 @@ static void label_draw(void)
  * it is clamped to what actually drew. */
 static void list_page(void)
 {
-    volatile unsigned char *r;
-    unsigned char i, row, got, drawn, hdr;
+    volatile unsigned char *reply;
+    unsigned char idx, row, got, drawn, hdr;
     bool net_err = false;
 
     status_line("LOADING...");
@@ -227,8 +227,8 @@ static void list_page(void)
         count_pages();
 
     for (;;) {
-        for (i = 0; i < LIST_ROWS; i++)
-            disp_row_clear((unsigned char)(LIST_TOP + i));
+        for (idx = 0; idx < LIST_ROWS; idx++)
+            disp_row_clear((unsigned char)(LIST_TOP + idx));
 
         nrows = 0;
         page_full = 0;
@@ -241,13 +241,13 @@ static void list_page(void)
             net_err = netraw_fault;
         } else {
             if (netraw_read(3) >= 3) {
-                r = FN_REPLY;
-                got = r[0];
+                reply = FN_REPLY;
+                got = reply[0];
                 if (got > PAGESIZE)
                     got = PAGESIZE;
             }
             row = LIST_TOP;
-            for (i = 0; i < got; i++) {
+            for (idx = 0; idx < got; idx++) {
                 if (netraw_read(REC_STRIDE) < REC_STRIDE)
                     break;      /* truncated reply: keep what landed */
                 hdr = (drawn == 0) || !same_game();
@@ -335,9 +335,9 @@ static void page_fwd(void)
 /* The bar, with page-crossing at both ends: down off the last row pages
  * forward selecting the first, up off the first pages back selecting the
  * last. */
-static void lmove(signed char d)
+static void lmove(signed char dir)
 {
-    if (d < 0) {
+    if (dir < 0) {
         if (nrows != 0 && cur > 0) {
             disp_row_invert(rec_row[cur], false);
             cur--;

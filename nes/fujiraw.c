@@ -16,36 +16,36 @@ void fnraw_begin(unsigned char device, unsigned char cmd)
     fn_regwr(FNR_NPARAM, 0);
 }
 
-void fnraw_param8(unsigned char v, unsigned char count)
+void fnraw_param8(unsigned char value, unsigned char count)
 {
     fn_tx(1);
-    fn_tx(v);
+    fn_tx(value);
     fn_regwr(FNR_NPARAM, count);
 }
 
-void fnraw_param16(unsigned int v, unsigned char count)
+void fnraw_param16(unsigned int value, unsigned char count)
 {
     fn_tx(2);
-    fn_tx((unsigned char)(v & 0xFF));
-    fn_tx((unsigned char)(v >> 8));
+    fn_tx((unsigned char)(value & 0xFF));
+    fn_tx((unsigned char)(value >> 8));
     fn_regwr(FNR_NPARAM, count);
 }
 
-void fnraw_tx_str(const char *s)
+void fnraw_tx_str(const char *str)
 {
-    while (*s)
-        fn_tx((unsigned char)*s++);
+    while (*str)
+        fn_tx((unsigned char)*str++);
 }
 
-void fnraw_tx_padded(const char *s, unsigned int total)
+void fnraw_tx_padded(const char *str, unsigned int total)
 {
-    unsigned int n = 0;
+    unsigned int sent = 0;
 
-    while (*s && n < total) {
-        fn_tx((unsigned char)*s++);
-        n++;
+    while (*str && sent < total) {
+        fn_tx((unsigned char)*str++);
+        sent++;
     }
-    while (n++ < total)
+    while (sent++ < total)
         fn_tx(0);
 }
 
@@ -61,8 +61,8 @@ bool fnraw_finish(void)
 
 bool fnraw_write_host_slot(unsigned char slot, const char *name)
 {
-    volatile unsigned char *r;
-    unsigned char i, j;
+    volatile unsigned char *src;
+    unsigned char idx, pos;
 
     /* Fresh window first: the write streams the other seven slots straight
      * back out of it. The reply is only repainted by a commit, so it holds
@@ -71,13 +71,13 @@ bool fnraw_write_host_slot(unsigned char slot, const char *name)
         return false;
 
     fnraw_begin(FUJI_DEVICEID_FUJINET, FUJICMD_WRITE_HOST_SLOTS);
-    for (i = 0; i < HOST_SLOTS; i++) {
-        if (i == slot) {
+    for (idx = 0; idx < HOST_SLOTS; idx++) {
+        if (idx == slot) {
             fnraw_tx_padded(name, HOST_STRIDE);
         } else {
-            r = FN_REPLY + (unsigned int)i * HOST_STRIDE;
-            for (j = 0; j < HOST_STRIDE; j++)
-                fn_tx(r[j]);
+            src = FN_REPLY + (unsigned int)idx * HOST_STRIDE;
+            for (pos = 0; pos < HOST_STRIDE; pos++)
+                fn_tx(src[pos]);
         }
     }
     return fnraw_finish();
@@ -121,18 +121,18 @@ bool fnraw_appkey_open(unsigned char key, unsigned char mode)
 
 unsigned int fnraw_appkey_read(void)
 {
-    volatile unsigned char *r;
+    volatile unsigned char *reply;
 
     if (!FUJICALL(FUJICMD_READ_APPKEY))
         return 0;
-    r = FN_REPLY;
-    return (unsigned int)r[0] | ((unsigned int)r[1] << 8);
+    reply = FN_REPLY;
+    return (unsigned int)reply[0] | ((unsigned int)reply[1] << 8);
 }
 
-bool fnraw_appkey_write(const char *s)
+bool fnraw_appkey_write(const char *str)
 {
     fnraw_begin(FUJI_DEVICEID_FUJINET, FUJICMD_WRITE_APPKEY);
-    fnraw_tx_str(s);
+    fnraw_tx_str(str);
     return fnraw_finish();
 }
 

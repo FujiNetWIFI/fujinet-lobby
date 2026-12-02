@@ -10,12 +10,12 @@
 --   SHOT_AT       seconds before the capture (default 8)
 --   SHOT_EVERY    also print the screen at each press (debugging a script)
 
-local at = tonumber(os.getenv("SHOT_AT") or "8")
+local shot_at = tonumber(os.getenv("SHOT_AT") or "8")
 local every = os.getenv("SHOT_EVERY")
 local presses = {}
 
-for t, b in string.gmatch(os.getenv("SHOT_PRESS") or "", "([%d%.]+):(%w+)") do
-  presses[#presses + 1] = { t = tonumber(t), b = b, state = 0 }
+for secs, button in string.gmatch(os.getenv("SHOT_PRESS") or "", "([%d%.]+):(%w+)") do
+  presses[#presses + 1] = { time = tonumber(secs), button = button, state = 0 }
 end
 
 local port = manager.machine.ioport.ports[":ctrl1:joypad:JOYPAD"]
@@ -29,24 +29,24 @@ local tiles = {
   [0x0C] = ">", [0x0E] = "+", [0x0F] = "+", [0x19] = "-",
 }
 
-local function ch(v)
-  local c = v & 0x7F
-  if tiles[c] then return tiles[c] end
-  if c >= 0x10 and c <= 0x18 then return c == 0x10 and "." or "#" end
-  if c >= 0x20 and c < 0x7F then return string.char(c) end
+local function glyph(val)
+  local code = val & 0x7F
+  if tiles[code] then return tiles[code] end
+  if code >= 0x10 and code <= 0x18 then return code == 0x10 and "." or "#" end
+  if code >= 0x20 and code < 0x7F then return string.char(code) end
   return " "
 end
 
 local function screen()
   local out = {}
-  for r = 0, 27 do
-    local t, hl = {}, false
-    for c = 0, 31 do
-      local v = ppu:readv_u8(0x2000 + r * 32 + c)
-      if v >= 0xA0 then hl = true end
-      t[#t + 1] = ch(v)
+  for row = 0, 27 do
+    local cells, lit = {}, false
+    for col = 0, 31 do
+      local val = ppu:readv_u8(0x2000 + row * 32 + col)
+      if val >= 0xA0 then lit = true end
+      cells[#cells + 1] = glyph(val)
     end
-    out[#out + 1] = string.format("%2d%s|%s|", r, hl and "*" or " ", table.concat(t))
+    out[#out + 1] = string.format("%2d%s|%s|", row, lit and "*" or " ", table.concat(cells))
   end
   return table.concat(out, "\n")
 end
@@ -55,21 +55,22 @@ local done = false
 _G.__shot_sub = emu.add_machine_frame_notifier(function()
   if done then return end
   local now = manager.machine.time:as_double()
-  for _, p in ipairs(presses) do
-    if p.state == 0 and now >= p.t then
-      if every then print(string.format("-- %.2fs before %s\n%s", now, p.b, screen())) end
-      port.fields["P1 " .. p.b]:set_value(1)
-      p.state = 1
-      p.frames = 6
-    elseif p.state == 1 then
-      p.frames = p.frames - 1
-      if p.frames <= 0 then
-        port.fields["P1 " .. p.b]:set_value(0)
-        p.state = 2
+  for idx = 1, #presses do
+    local press = presses[idx]
+    if press.state == 0 and now >= press.time then
+      if every then print(string.format("-- %.2fs before %s\n%s", now, press.button, screen())) end
+      port.fields["P1 " .. press.button]:set_value(1)
+      press.state = 1
+      press.frames = 6
+    elseif press.state == 1 then
+      press.frames = press.frames - 1
+      if press.frames <= 0 then
+        port.fields["P1 " .. press.button]:set_value(0)
+        press.state = 2
       end
     end
   end
-  if now >= at then
+  if now >= shot_at then
     done = true
     print(screen())
     local scr = manager.machine.screens[":screen"]

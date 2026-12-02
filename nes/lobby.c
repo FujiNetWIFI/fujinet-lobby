@@ -29,10 +29,10 @@ unsigned char nrows;
 
 char username[NAME_MAX + 1];
 
-void status_line(const char *s)
+void status_line(const char *str)
 {
     disp_row_clear(STATUS_ROW);
-    disp_at(IN_L, STATUS_ROW, s);
+    disp_at(IN_L, STATUS_ROW, str);
 }
 
 /* "?MOUNT ERROR 8A", the way Family BASIC says "?SN ERROR", and its BEEP.
@@ -56,32 +56,32 @@ void fail_code(const char *what, unsigned char code)
     sfx_beep();
 }
 
-void wait_frames(unsigned char n)
+void wait_frames(unsigned char count)
 {
     unsigned char start = in_frames();
 
-    while ((unsigned char)(in_frames() - start) < n)
+    while ((unsigned char)(in_frames() - start) < count)
         ;
 }
 
 /* A single rule across the text area, joined to the frame by tees. */
 static void rule(unsigned char row)
 {
-    unsigned char i;
+    unsigned char col;
 
     disp_tile(FRAME_L, row, T_TEE_L);
-    for (i = IN_L; i <= IN_R; i++)
-        disp_tile(i, row, T_RULE);
+    for (col = IN_L; col <= IN_R; col++)
+        disp_tile(col, row, T_RULE);
     disp_tile(FRAME_R, row, T_TEE_R);
 }
 
 /* Text set into a frame edge, padded by a space either side the way
  * disp_box() sets its title. */
-static void edge_text(unsigned char col, unsigned char row, const char *s)
+static void edge_text(unsigned char col, unsigned char row, const char *str)
 {
     disp_char(col, row, ' ');
-    disp_at((unsigned char)(col + 1), row, s);
-    disp_char((unsigned char)(col + 1 + strlen(s)), row, ' ');
+    disp_at((unsigned char)(col + 1), row, str);
+    disp_char((unsigned char)(col + 1 + strlen(str)), row, ' ');
 }
 
 void draw_frame(void)
@@ -100,18 +100,18 @@ void draw_frame(void)
  * CONFIG's "A--" -- gcal's legend, in the Family BASIC frame. */
 void draw_legend(void)
 {
-    unsigned char c = IN_L;
+    unsigned char col = IN_L;
 
-    disp_char(c++, LEGEND_ROW, ' ');
-    disp_tile(c++, LEGEND_ROW, T_BTN_A);
-    disp_at(c, LEGEND_ROW, "JOIN ");
-    c += 5;
-    disp_tile(c++, LEGEND_ROW, T_BTN_B);
-    disp_at(c, LEGEND_ROW, "NAME ");
-    c += 5;
-    disp_tile(c++, LEGEND_ROW, T_PAD_L);
-    disp_tile(c++, LEGEND_ROW, T_PAD_R);
-    disp_at(c, LEGEND_ROW, "PAGE ");
+    disp_char(col++, LEGEND_ROW, ' ');
+    disp_tile(col++, LEGEND_ROW, T_BTN_A);
+    disp_at(col, LEGEND_ROW, "JOIN ");
+    col += 5;
+    disp_tile(col++, LEGEND_ROW, T_BTN_B);
+    disp_at(col, LEGEND_ROW, "NAME ");
+    col += 5;
+    disp_tile(col++, LEGEND_ROW, T_PAD_L);
+    disp_tile(col++, LEGEND_ROW, T_PAD_R);
+    disp_at(col, LEGEND_ROW, "PAGE ");
 }
 
 /* The power-on screen, after Family BASIC's: no frame, the name typing
@@ -120,10 +120,10 @@ void draw_legend(void)
 static void splash(void)
 {
     static const char name[] = "FUJINET LOBBY";
-    unsigned char i;
+    unsigned char idx;
 
-    for (i = 0; name[i]; i++) {
-        disp_char((unsigned char)(IN_L + i), 3, name[i]);
+    for (idx = 0; name[idx]; idx++) {
+        disp_char((unsigned char)(IN_L + idx), 3, name[idx]);
         sfx_blip();
         wait_frames(1);
     }
@@ -131,7 +131,7 @@ static void splash(void)
     disp_at(IN_L, 5, "(C) FUJINET PROJECT");
     disp_at(IN_L, 6, "OK");
     disp_cursor_at(IN_L, 7);
-    for (i = 0; i < 60; i++) {
+    for (idx = 0; idx < 60; idx++) {
         if (in_read() != IN_NONE)
             break;
         disp_cursor_tick();

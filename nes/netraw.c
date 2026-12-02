@@ -10,21 +10,22 @@
 #include "netraw.h"
 #include "state.h"
 
-/* Append v as decimal ASCII (no leading zeros) straight into the TX page. */
-static void tx_dec(unsigned int v)
+/* Append value as decimal ASCII (no leading zeros) straight into the TX
+ * page. */
+static void tx_dec(unsigned int value)
 {
     unsigned int div = 10000u;
     unsigned char started = 0;
-    unsigned char d;
+    unsigned char digit;
 
     for (; div > 1; div /= 10u) {
-        d = (unsigned char)((v / div) % 10u);
-        if (d != 0 || started) {
-            fn_tx((unsigned char)('0' + d));
+        digit = (unsigned char)((value / div) % 10u);
+        if (digit != 0 || started) {
+            fn_tx((unsigned char)('0' + digit));
             started = 1;
         }
     }
-    fn_tx((unsigned char)('0' + (unsigned char)(v % 10u)));
+    fn_tx((unsigned char)('0' + (unsigned char)(value % 10u)));
 }
 
 /* A slow transaction: let the cartridge's 90 s budget be the one that runs
@@ -32,12 +33,12 @@ static void tx_dec(unsigned int v)
 static bool finish_slow(void)
 {
     unsigned char saved = fn_default_timeout;
-    bool ok;
+    bool finished;
 
     fn_default_timeout = NET_TIMEOUT;
-    ok = fnraw_finish();
+    finished = fnraw_finish();
     fn_default_timeout = saved;
-    return ok;
+    return finished;
 }
 
 bool netraw_fault;
@@ -49,7 +50,7 @@ unsigned char netraw_err;
  * A failure sets netraw_fault/netraw_err (netraw.h). */
 static bool netraw_status(unsigned int *avail)
 {
-    volatile unsigned char *r;
+    volatile unsigned char *reply;
 
     *avail = 0;
     fnraw_begin(FUJI_DEVICEID_NETWORK, NETCMD_STATUS);
@@ -60,19 +61,19 @@ static bool netraw_status(unsigned int *avail)
         netraw_fault = true;
         return false;
     }
-    r = FN_REPLY;
-    *avail = (unsigned int)r[0] | ((unsigned int)r[1] << 8);
-    if (r[3] == 1)
+    reply = FN_REPLY;
+    *avail = (unsigned int)reply[0] | ((unsigned int)reply[1] << 8);
+    if (reply[3] == 1)
         return true;
-    netraw_err = r[3];
-    netraw_fault = (bool)(r[3] != NET_ERR_NOT_FOUND);
+    netraw_err = reply[3];
+    netraw_fault = (bool)(reply[3] != NET_ERR_NOT_FOUND);
     return false;
 }
 
 bool netraw_lobby_open(unsigned int offset, unsigned char pagesize)
 {
     unsigned int prev, avail;
-    unsigned char i;
+    unsigned char poll;
 
     fnraw_begin(FUJI_DEVICEID_NETWORK, NETCMD_OPEN);
     fnraw_param8(OPEN_MODE_HTTP_GET_H, 1);
@@ -93,7 +94,7 @@ bool netraw_lobby_open(unsigned int offset, unsigned char pagesize)
      * first read simply comes back short and the caller shows an empty
      * page. */
     prev = 0;
-    for (i = 0; i < 20; i++) {
+    for (poll = 0; poll < 20; poll++) {
         wait_frames(1);
         if (!netraw_status(&avail))
             return false;
