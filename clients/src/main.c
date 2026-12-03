@@ -45,13 +45,16 @@
 
 // Common defines. Undef and redefine for specific platform below
 #define LIST_Y 4 // First row of the list, below its heading and divider
-#define MAX_PAGE_SIZE  (BOTTOM_PANEL_Y-1-LIST_Y)
+#define MAX_LIST_ITEMS 23 // Records the lobby buffer holds
+// Rows between the list heading and the panel, but no more than the buffer holds
+#define MAX_PAGE_SIZE  (BOTTOM_PANEL_Y-1-LIST_Y > MAX_LIST_ITEMS ? MAX_LIST_ITEMS : BOTTOM_PANEL_Y-1-LIST_Y)
 #define BACK_KEY "ESC"
 #define SCREEN_WIDTH 40
 #define BOTTOM_PANEL_ROWS 3
 #define PANEL_SPACER "--------"
 #define FUJI_HOST_SLOT_COUNT 8
 #define FUJI_DEVICE_SLOT_COUNT 8
+#define BOOT_DEVICE_SLOT 0 // Device slot the client is mounted to and booted from
 #define BOTTOM_PANEL_Y (screen_height-BOTTOM_PANEL_ROWS)
 #define BOTTOM_PANEL_LEN SCREEN_WIDTH*BOTTOM_PANEL_ROWS
 #define MOUNTING "Mounting"
@@ -195,6 +198,22 @@ DeviceSlot device_slots[FUJI_DEVICE_SLOT_COUNT];
   #define COLD_BOOT fuji_set_cart_mode(MSX_CART_MODE_CONFIG)
 #endif
 
+#ifdef __PMD85__
+  #define PLATFORM "pmd85"
+  #define ACTION_VERB ", press"
+  #define BOOT_KEY "EOL"
+  #define CONTINUE_KEY "EOL"
+  #define BOOT_WORD "play"
+  #undef BACK_KEY
+  #define BACK_KEY "K0"
+  #define CH_ESC 0x1B
+  // Disk, disk, tape and ROM module; the monitor boots the ROM module, as CONFIG's quick boot does
+  #undef FUJI_DEVICE_SLOT_COUNT
+  #define FUJI_DEVICE_SLOT_COUNT 4
+  #undef BOOT_DEVICE_SLOT
+  #define BOOT_DEVICE_SLOT (FUJI_DEVICE_SLOT_COUNT-1)
+#endif
+
 #ifdef BUILD_MSDOS
   #define PLATFORM "msdos"
   #define ACTION_VERB ", press"
@@ -320,7 +339,7 @@ typedef struct {
   uint8_t count;
   uint8_t reserved_for_future_1;
   uint8_t reserved_for_future_2;
-  uint8_t data[23*sizeof(ServerDetails)];
+  uint8_t data[MAX_LIST_ITEMS*sizeof(ServerDetails)];
 } LobbyResponse;
 
 LobbyResponse lobby;
@@ -504,6 +523,17 @@ void display_list(int8_t old_selected) {
 #endif
   }
 
+#ifdef HIGHLIGHT_ROW
+  // Just moving the selection: move the bar instead of reprinting the items
+  if (old_selected>=0) {
+    if (lobby.count) {
+      highlight_row(LIST_X,LIST_Y+old_selected,LIST_W);
+      highlight_row(LIST_X,LIST_Y+selected,LIST_W);
+    }
+    return;
+  }
+#endif
+
   for (j=0;j<lobby.count;j++)
   {
     // If just moving the selection, only redraw the old and new item
@@ -531,7 +561,9 @@ void display_list(int8_t old_selected) {
     // Show the selected item in reverse
     // Printing full space to overwrite the existing item, a bit convoluted but
     // prevents flickering.
+#ifndef HIGHLIGHT_ROW
     revers(j == selected ? 1 : 0);
+#endif
     ROLE(R_NAME);
     gotoxy(LIST_X,LIST_Y+j);
     // Servers are indented under their game's heading
@@ -551,6 +583,12 @@ void display_list(int8_t old_selected) {
   // Reset cursor and reverse
   revers(0);
   ROLE(R_TEXT);
+
+#ifdef HIGHLIGHT_ROW
+  // The items were printed normal; put the bar on the selected one
+  if (selected >= 0 && selected < lobby.count)
+    highlight_row(LIST_X,LIST_Y+selected,LIST_W);
+#endif
 
   if (old_selected>=0)
     return;
@@ -871,16 +909,16 @@ void mount() {
   // Mount the file to the device/host slot
   fuji_mount_host_slot(slot);
 
-  // Mount the file to device slot 0. Read the slots first: the firmware
+  // Mount the file to the boot device slot. Read the slots first: the firmware
   // keeps each slot's filename on a write, so sending zeroed entries would
   // repoint the other slots' files to host slot 0 instead of emptying them.
   fuji_get_device_slots(device_slots, FUJI_DEVICE_SLOT_COUNT);
-  device_slots[0].hostSlot = slot;
-  device_slots[0].mode = 0;
-  strcpy((char*)device_slots[0].file, filename);
+  device_slots[BOOT_DEVICE_SLOT].hostSlot = slot;
+  device_slots[BOOT_DEVICE_SLOT].mode = 0;
+  strcpy((char*)device_slots[BOOT_DEVICE_SLOT].file, filename);
   fuji_put_device_slots(device_slots, FUJI_DEVICE_SLOT_COUNT);
-  fuji_set_device_filename(0, slot, 0, filename);
-  fuji_mount_disk_image(0, 1);
+  fuji_set_device_filename(0, slot, BOOT_DEVICE_SLOT, filename);
+  fuji_mount_disk_image(BOOT_DEVICE_SLOT, 1);
 
   // Set the server url in this game type's app key:
   write_appkey(CREATOR_ID,APP_ID,game_type, strlen(INSTANCE.url), INSTANCE.url);  

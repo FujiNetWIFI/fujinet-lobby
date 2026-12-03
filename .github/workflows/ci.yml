@@ -27,6 +27,7 @@ jobs:
           - model2
           - msdos
           - msxrom
+          - pmd85
 
     continue-on-error: true
 
