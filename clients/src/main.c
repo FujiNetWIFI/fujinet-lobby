@@ -686,7 +686,8 @@ void refresh_list(bool clearScreen) {
     } else if (api_read_result < 3 + (in_game ? sizeof(ServerDetails) : sizeof(GameDetails)) || lobby.count == 0 || lobby.count > page_size) {
       lobby.count = 0;
     } else {
-      if (selected >= lobby.count) {
+      // Up on an empty list leaves selected at -1
+      if (selected < 0 || selected >= lobby.count) {
         selected = 0;
       }
       break;
@@ -870,7 +871,10 @@ void mount() {
   // Mount the file to the device/host slot
   fuji_mount_host_slot(slot);
 
-  // Mount the file to device slot 0
+  // Mount the file to device slot 0. Read the slots first: the firmware
+  // keeps each slot's filename on a write, so sending zeroed entries would
+  // repoint the other slots' files to host slot 0 instead of emptying them.
+  fuji_get_device_slots(device_slots, FUJI_DEVICE_SLOT_COUNT);
   device_slots[0].hostSlot = slot;
   device_slots[0].mode = 0;
   strcpy((char*)device_slots[0].file, filename);
