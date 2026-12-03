@@ -73,9 +73,7 @@ FWAITS  EQU     12              ; seconds to wait for any one answer: past the
         jmp     START
         INCLUDE "fujidisp.inc"
 
-START:  lda     #2
-        sta     VBLANK
-        lda     CFSUB
+START:  lda     CFSUB
         sta     FREQ
         lda     #0
         sta     FPHASE
@@ -97,10 +95,8 @@ ST2:    lda     SGETL,x
         jsr     FNRSTR
 
         jsr     FBEGIN
-        lda     #0
-        sta     VBLANK
         jsr     DINIT
-        jmp     DLOOP
+        jmp     DLRUN
 
 ; FBEGIN -- (re)start the request.
 FBEGIN: lda     #FS_CLOSE
@@ -274,16 +270,12 @@ AVL1:   lda     CFSEL
         sta     CFSEL
 AVL2:   lda     #PT_SHOW        ; painted, then run by the list bank
         sta     CFSUB
-        lda     #2
-        sta     VBLANK
         lda     #BANKPNT
         jmp     CFGOTO          ; does not return
 
 ; The urls are in: the prep bank joins.
 AVJOIN: lda     #PR_JOIN
         sta     CFSUB
-        lda     #2
-        sta     VBLANK
         lda     #BANKPRP
         jmp     CFGOTO          ; does not return
 
@@ -323,8 +315,6 @@ FFINST: lda     #HM_SRV
         sta     CFN
         lda     #LE_HOLD
         sta     CFSUB
-        lda     #2
-        sta     VBLANK
         lda     #BANKLST
         jmp     CFGOTO          ; does not return
 

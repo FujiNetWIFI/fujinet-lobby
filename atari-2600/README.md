@@ -101,7 +101,10 @@ in, and the host slots are compared by hash and length.
   leaves its return addresses behind, and enough of them walk the stack into
   the variables.
 - The kernel is the first thing in every bank, at `$1003`, so its timing is
-  the same everywhere.
+  the same everywhere. `lbpaint` never shows a frame, but its paint needs the
+  kernel's `FNFCHK`.
+- `FNBGO` calls `FNFCHK`, as `FNENDR` does: the boot bar's twelve cell blits
+  outlast the blanking.
 - Banks that send nothing assemble none of the transport (`FNLTX`, `FNLGO`).
 - Lengths come from RAM (`LBNLEN`, `CFELEN`), not `FN_B_PATHLEN`, which lags
   a deferred SEED or COMMIT since fujinet-firmware #2541.
@@ -124,7 +127,7 @@ the screen back from the text planes by glyph form, not decoded text: at 3x5
 | `menutest` | the menu, QA mode, NAME and CANCEL |
 | `nametest` | first run: STARTING.., then the keyboard; the 2-character minimum, ACCEPT, CLEAR; the key file |
 | `boottest` | `BOOT=1..5`: SD slot reused, slot 8 over TNFS, bad client url, missing file, table gone |
-| `frames` | every steady frame is 262 lines |
+| `frames` | every picture on line 40, VSYNC steady through fetches and a join, with 20 ms round trips |
 | `shots` | a snapshot of every screen |
 
 They need a private rig, never the shared fujinet-pc on 9995 or production:

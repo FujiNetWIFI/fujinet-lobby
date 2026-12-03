@@ -51,9 +51,7 @@ CFCELL  EQU     CFMENU          ; bar cells drawn: one tick per new one. This
         jmp     START
         INCLUDE "fujidisp.inc"
 
-START:  lda     #2
-        sta     VBLANK
-        lda     #0
+START:  lda     #0
         sta     CFERR
         sta     CFSTEP
         sta     CFMOPN
@@ -78,10 +76,8 @@ START:  lda     #2
 
 BTBAD:  jsr     BTDIE
         jsr     SHOWERR
-BTRUN:  lda     #0
-        sta     VBLANK
-        jsr     DINIT
-        jmp     DLOOP
+BTRUN:  jsr     DINIT
+        jmp     DLRUN
 
 ; ---------------------------------------------------------------------------
 ; APPVBL -- watch the push. FN_R_BOOT_PCT is painted by the cartridge as the

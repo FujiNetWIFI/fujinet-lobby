@@ -25,9 +25,15 @@ LDECU   EQU     LBP6
 
         ORG     $1000
 
-START:  lda     #2
-        sta     VBLANK
-        lda     CFSUB
+; The display kernel, as in every bank, though this one never shows a frame:
+; its FNFCHK keeps the frames coming, blank, through the paint.
+        jmp     START
+        INCLUDE "fujidisp.inc"
+
+; APPVBL -- never called: the bank leaves before it runs a frame.
+APPVBL: rts
+
+START:  lda     CFSUB
         cmp     #PT_CTX
         bne     ST1
         lda     #0              ; nothing listed, and nothing to say yet
@@ -193,6 +199,9 @@ DRMP:   stx     FNPTRL
 DRM9:   rts
 
         INCLUDE "lbrow.inc"
+
+; Row colours, for the kernel: unused, as the bank shows no frame.
+        LBRCOLS COLTXT
 
 STITLE: DB      "GAME LOBBY",0
 SQA:    DB      "# QA MODE #",0
