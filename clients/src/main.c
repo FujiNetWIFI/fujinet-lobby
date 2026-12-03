@@ -686,7 +686,8 @@ void refresh_list(bool clearScreen) {
     } else if (api_read_result < 3 + (in_game ? sizeof(ServerDetails) : sizeof(GameDetails)) || lobby.count == 0 || lobby.count > page_size) {
       lobby.count = 0;
     } else {
-      if (selected >= lobby.count) {
+      // Up on an empty list leaves selected at -1
+      if (selected < 0 || selected >= lobby.count) {
         selected = 0;
       }
       break;
