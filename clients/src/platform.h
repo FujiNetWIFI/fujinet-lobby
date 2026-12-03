@@ -16,6 +16,7 @@
 #include "adam/vars.h"
 #include "model2/vars.h"
 #include "msx/vars.h"
+#include "pmd85/vars.h"
 
 
 
