@@ -57,7 +57,7 @@ FNRW:   sta     FNRSEL,x
 
 ; FNBEG -- begin a transaction described by FNDEV / FNCMD / FNNPR.
 ; Rewinds the TX stream last, so parameters may be appended immediately.
-FNBEG:  lda     #16             ; ~12s; longer than the cart's own 5s budget so
+FNBEG:  lda     #7              ; ~12s; longer than the cart's own 5s budget so
         sta     FNTMO           ;   a real timeout is reported as ITS error
         lda     FNDEV
         ldx     #FR_DEV
@@ -125,11 +125,11 @@ FNGO:   FNLNCH
         lda     FNTMO
         sta     FNCNT
 FNGO2:  ldy     #0
-FNGO3:  jsr     SNDPOL          ; no frames while this spins: keep the sound's
-        ldx     #0              ;   time, so a cue never holds a note
+FNGO3:  ldx     #0
+FNGO4:  jsr     FNFCHK          ; the frames go on, blank, while this spins
         ; ACKSEQ is published LAST, after the whole reply is in place, so a
         ; match means everything behind it is already readable.
-FNGO4:  lda     FNACKS
+        lda     FNACKS
         cmp     FNSEQ
         beq     FNGO5
         dex
@@ -183,7 +183,8 @@ FNROWA: sta     FNRSEL+FH_TROW
 ; Bounded, so a cart that never answers costs a few scanlines and not a hang,
 ; and skipped while a transaction is out: core0 is busy with that, renders
 ; nothing until it ends, and the wait would only time out.
-FNENDR: lda     FNBTXG
+FNENDR: jsr     FNFCHK
+        lda     FNBTXG
         sta     LBGEN
         lda     #0
         sta     FNRSEL+FH_TEND
@@ -193,6 +194,7 @@ FNENDR: lda     FNBTXG
 ; to land: one blit slot, no queue, the same rule as a text row's. FN_B_BLITGEN
 ; is a counter, so any change will do. A = 0 on return; X and Y are kept.
 FNBGO:  pha
+        jsr     FNFCHK
         lda     FNBLTG
         sta     LBGEN
         pla

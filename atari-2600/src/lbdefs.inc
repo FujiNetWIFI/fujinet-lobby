@@ -17,12 +17,12 @@
 ; addresses because the banks are assembled separately. lbtail.asm ORGs each
 ; one at its equate and fails the build if the routine before runs into it.
 CFGOTO  EQU     FNTAIL
-SNDPOL  EQU     $1F2A           ; FNGO's spin: a sound tick once a frame's time
-SNDERR  EQU     $1F53           ; play the error beep
-SNDMNU  EQU     $1F57           ; play the menu's two-tone
-SNDCUE  EQU     $1F59           ; play cue A
-SNDKEY  EQU     $1F6D           ; a click for input mask A; A is preserved
-VBTAIL  EQU     $1F7F           ; the frame's blanking work, then VBLANK off
+SNDTIK  EQU     $1F2A           ; one frame of sound
+SNDERR  EQU     $1F49           ; play the error beep
+SNDMNU  EQU     $1F4D           ; play the menu's two-tone
+SNDCUE  EQU     $1F4F           ; play cue A
+SNDKEY  EQU     $1F63           ; a click for input mask A; A is preserved
+VBTAIL  EQU     $1F75           ; the frame's blanking work, then VBLANK off
 
 ; Cue offsets into the tail's SNDTAB, checked there.
 CUETIK  EQU     1               ; a stick step
@@ -207,6 +207,7 @@ LBF_1ST EQU     $20             ; no username yet: the keyboard cannot cancel
 ; and must stay above $C0.
 LBGEN   EQU     $81             ; FNENDR/UICELL: the generation before the store
 LBGCNT  EQU     $82             ;   ... and the bound on the wait for its change
+FRMPH   EQU     $85             ; 1 while a blank frame runs out (FNFCHK)
 
 CFTMPA  EQU     $8C
 CFTMPB  EQU     $8D

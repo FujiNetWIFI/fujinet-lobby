@@ -47,9 +47,7 @@ SCRLT   EQU     8               ; ...and moves a character this often
         jmp     START
         INCLUDE "fujidisp.inc"
 
-START:  lda     #2
-        sta     VBLANK
-        lda     CFFLAG
+START:  lda     CFFLAG
         and     #CFF_MENU
         beq     ST1
         lda     CFFLAG
@@ -93,10 +91,8 @@ STHOLD: jsr     DRHOLD
         lda     #HOLDF
         sta     CFTMR
 
-RUN:    lda     #0
-        sta     VBLANK
-        jsr     DINIT
-        jmp     DLOOP
+RUN:    jsr     DINIT
+        jmp     DLRUN
 
 ; ---------------------------------------------------------------------------
 APPVBL: jsr     INREPT
@@ -247,8 +243,6 @@ LF2:    lda     CFPAGE
 LFTBL:  ldy     #TDID
         lda     (LPTRL),y
         sta     LBSID
-        lda     #2
-        sta     VBLANK
         lda     #FT_INST
         sta     CFSUB
         lda     #BANKFET
@@ -278,15 +272,11 @@ CLOSEG: lda     CFFLAG
 ; GOCTX -- C's refresh_list(true): an empty frame, then fetch.
 GOCTX:  lda     #PT_CTX
 GOPNT:  sta     CFSUB
-        lda     #2
-        sta     VBLANK
         lda     #BANKPNT
         jmp     CFGOTO          ; does not return
 
 ; GOFET -- C's refresh_list(false): fetch, leaving the list up meanwhile.
-GOFET:  lda     #2
-        sta     VBLANK
-        lda     #FT_LIST
+GOFET:  lda     #FT_LIST
         sta     CFSUB
         lda     #BANKFET
         jmp     CFGOTO          ; does not return

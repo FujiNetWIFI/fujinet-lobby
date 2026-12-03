@@ -75,10 +75,7 @@ SURELA  EQU     8               ; launches after a reply not ours, in all
         jmp     START
         INCLUDE "fujidisp.inc"
 
-START:  lda     #2
-        sta     VBLANK
-
-        lda     CFFLAG
+START:  lda     CFFLAG
         and     #CFF_EDIT
         beq     ST1
         lda     CFFLAG
@@ -112,10 +109,8 @@ ST2:    jsr     NAMEMT
         lda     #SURELA
         sta     SRELA
         jsr     SUGO
-        lda     #0
-        sta     VBLANK
         jsr     DINIT
-        jmp     DLOOP
+        jmp     DLRUN
 
 ; ---------------------------------------------------------------------------
 ; APPVBL -- the start-up read, a step a frame: OPEN, READ, CLOSE.

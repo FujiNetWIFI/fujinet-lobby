@@ -46,10 +46,7 @@ EDDEL   EQU     $7F             ; the last cell: backspace
         jmp     START
         INCLUDE "fujidisp.inc"
 
-START:  lda     #2
-        sta     VBLANK
-
-        lda     CFFLAG
+START:  lda     CFFLAG
         and     #CFF_MENU
         bne     STMENU
 
@@ -63,10 +60,8 @@ START:  lda     #2
 
 STDRAW: jsr     DRAW
 
-        lda     #0
-        sta     VBLANK
         jsr     DINIT
-        jmp     DLOOP
+        jmp     DLRUN
 
 ; The menu answered. The grid cursor is where it was; only the screen needs
 ; repainting, after whatever the item does.

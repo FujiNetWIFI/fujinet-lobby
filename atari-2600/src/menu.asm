@@ -33,9 +33,7 @@ MNMAX   EQU     6               ; rows reserved, so a short menu still clears
         jmp     START
         INCLUDE "fujidisp.inc"
 
-START:  lda     #2
-        sta     VBLANK
-        ldx     CFSUB
+START:  ldx     CFSUB
         lda     MNCNTT,x
         sta     CFMLEN
         lda     #0
@@ -44,10 +42,8 @@ START:  lda     #2
         sta     CFMOPN
         jsr     SNDMNU
         jsr     MNDRAW
-        lda     #0
-        sta     VBLANK
         jsr     DINIT
-        jmp     DLOOP
+        jmp     DLRUN
 
 ; ---------------------------------------------------------------------------
 APPVBL: jsr     INREPT
