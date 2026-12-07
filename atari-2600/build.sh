@@ -13,7 +13,7 @@
 # Env:
 #   ENDPOINT=...      the lobby's /games   (https://lobby.fujinet.online/games)
 #   QA_ENDPOINT=...   QA mode's /games     (https://qalobby.fujinet.online/games)
-#   PLATFORM=...      the platform tag     (a2600)
+#   PLATFORM=...      the platform tag     (atari2600)
 #   FN2600=...        the cartridge tree, for the equate check (optional)
 #   MONO=1            every row white, for emu's raster check
 set -euo pipefail
@@ -35,7 +35,7 @@ fi
 FN2600="${FN2600:-$HOME/Workspace/fujinet-firmware/pico/atari-2600}"
 ENDPOINT="${ENDPOINT:-https://lobby.fujinet.online/games}"
 QA_ENDPOINT="${QA_ENDPOINT:-https://qalobby.fujinet.online/games}"
-PLATFORM="${PLATFORM:-a2600}"
+PLATFORM="${PLATFORM:-atari2600}"
 
 die() { echo "build.sh: $*" >&2; exit 1; }
 

@@ -2,9 +2,9 @@
 ;
 ; Three requests, the C client's three (clients/src/main.c):
 ;
-;   games    N:<ep>?bin=1&platform=a2600&pagesize=14&page=P
-;   tables   N:<ep>/<game_type>?bin=1&platform=a2600&pagesize=14&page=P
-;   join     N:<ep>/<game_type>/<id>?bin=1&platform=a2600
+;   games    N:<ep>?bin=1&platform=atari2600&pagesize=14&page=P
+;   tables   N:<ep>/<game_type>?bin=1&platform=atari2600&pagesize=14&page=P
+;   join     N:<ep>/<game_type>/<id>?bin=1&platform=atari2600
 ;
 ; A list reply is [count][0][0] then count records of 19 (a game) or 36 bytes
 ; (a table), and a page of fourteen tables is 507 bytes: the whole page lands

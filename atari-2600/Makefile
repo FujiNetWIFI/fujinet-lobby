@@ -11,7 +11,7 @@
 
 ENDPOINT    ?= https://lobby.fujinet.online/games
 QA_ENDPOINT ?= https://qalobby.fujinet.online/games
-PLATFORM    ?= a2600
+PLATFORM    ?= atari2600
 FN2600      ?= $(HOME)/Workspace/fujinet-firmware/pico/atari-2600
 MAME_DIR    ?= $(HOME)/Workspace/mame-a2600
 MAME_EXE    ?= a2600
@@ -38,7 +38,7 @@ $(HARNESSES): all
 
 # Where fujinet-config's LOBBY entry expects to find this.
 install: all
-	@echo "copy build/lobby.bin to ec.tnfs.io as /a2600/lobby.bin"
+	@echo "copy build/lobby.bin to ec.tnfs.io as /atari2600/lobby.a26"
 	@echo "  (fujinet-config/atari-2600/src/hosts.asm:LBPATH)"
 
 clean:
