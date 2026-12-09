@@ -10,9 +10,10 @@ local function snap(what)
 end
 L.run(function()
     -- Up for a few frames only, while the name is read: the frame it is
-    -- painted in is still the blanked one, so take the next.
+    -- painted in is still the blanked one, and MAME's snapshot is a frame
+    -- behind, so take the third.
     L.wait(L.starting, 600, "the start screen")
-    L.frames(1)
+    L.frames(3)
     manager.machine.video:snapshot()
     print("SNAP: starting" .. (L.starting() and "" or " (gone already)"))
     L.wait_list("the games")
@@ -26,7 +27,7 @@ L.run(function()
     L.wait_list("the tables")
     L.press("down", 2)          -- T03: no file
     L.press("fire")
-    L.wait(function() return L.row_is(17, "BAD CLIENT") end, 600, "BAD CLIENT")
+    L.wait(function() return L.row_is(L.LSTAT, "BAD CLIENT") end, 600, "BAD CLIENT")
     snap("bad client")
     L.press("fire")
     L.wait_list("the tables")
@@ -39,6 +40,6 @@ L.run(function()
     L.frames(4)
     L.press("down", 2)
     L.press("fire")
-    L.wait(function() return L.ram(L.FNBBNK) == 3 end, 300, "the keyboard")
+    L.wait(function() return L.bank() == 3 end, 300, "the keyboard")
     snap("keyboard")
 end)

@@ -2,12 +2,12 @@
 ;
 ; Three requests, the C client's three (clients/src/main.c):
 ;
-;   games    N:<ep>?bin=1&platform=atari2600&pagesize=14&page=P
-;   tables   N:<ep>/<game_type>?bin=1&platform=atari2600&pagesize=14&page=P
+;   games    N:<ep>?bin=1&platform=atari2600&pagesize=9&page=P
+;   tables   N:<ep>/<game_type>?bin=1&platform=atari2600&pagesize=9&page=P
 ;   join     N:<ep>/<game_type>/<id>?bin=1&platform=atari2600
 ;
 ; A list reply is [count][0][0] then count records of 19 (a game) or 36 bytes
-; (a table), and a page of fourteen tables is 507 bytes: the whole page lands
+; (a table), and a page of nine tables is 327 bytes: the whole page lands
 ; in ONE 512-byte reply slice and stays there, so the list bank draws it, moves
 ; its cursor and picks from it without another round trip. The join reply is
 ; two 65-byte urls and no header at all.
@@ -68,18 +68,14 @@ FWAITS  EQU     12              ; seconds to wait for any one answer: past the
 
         ORG     $1000
 
-; The display kernel first, at the same address in every bank: its timing is
-; cycle-exact, and a branch that crosses a page costs a cycle.
-        jmp     START
-        INCLUDE "fujidisp.inc"
-
-START:  lda     CFSUB
+START:  jsr     K36ON
+        lda     CFSUB
         sta     FREQ
         lda     #0
         sta     FPHASE
 
         ; What is being fetched, on the status row. The list above it stays
-        ; as it was: the planes are the cart's and outlive the bank switch.
+        ; as it was: the rows are the cart's and outlive the bank switch.
         ldx     FREQ
         bne     ST1             ; FT_INST
         lda     CFFLAG
@@ -482,7 +478,7 @@ UDEC6:  lda     FDECU
         sta     FNTX
         rts
 
-; FPGSZ -- A = the page size: C's MAX_PAGE_SIZE, three less in QA mode.
+; FPGSZ -- A = the page size: LROWS, and in QA mode two less, for the note.
 FPGSZ:  lda     CFFLAG
         and     #LBF_QA
         beq     FPG1
@@ -508,5 +504,6 @@ SSERV:  DB      "GET SERVER..",0
         LBRCOLS COLPTH
 
         INCLUDE "fujilib.inc"
+        INCLUDE "fujidisp36.inc"
 
         END

@@ -9,12 +9,12 @@
 local L = dofile((os.getenv("A2600_EMU") or ".") .. "/lobby.lua")
 local EDCOL, EDROW = 0x8F, 0x90
 
-local function on_keyboard() return L.ram(L.FNBBNK) == 3 end
+local function on_keyboard() return L.bank() == 3 end
 
--- The grid is ASCII 32-127 at 12 a row: the cursor IS the character.
+-- The grid is ASCII 32-127 at 32 a row: the cursor IS the character.
 local function type_ch(ch)
     local n = string.byte(ch) - 32
-    local row, col = n // 12, n % 12
+    local row, col = n // 32, n % 32
     while L.ram(EDROW) < row do L.press("down") end
     while L.ram(EDROW) > row do L.press("up") end
     while L.ram(EDCOL) < col do L.press("right") end
@@ -40,6 +40,8 @@ L.run(function()
     L.frames(10)
     L.expect(0, "YOUR NAME")
     L.expect(1, "")
+    L.expect(4, " !\"#$%&'()*+,-./0123456789:;<=>?")
+    L.expect(6, "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_")
 
     type_str("V")
     L.expect(1, "V")
@@ -56,8 +58,8 @@ L.run(function()
     type_str("CS")
     L.expect(1, "VCS")
     kmenu(0)
-    L.wait(function() return L.row_is(9, "WELCOME,") end, 300, "the welcome")
-    L.expect(10, "VCS")
+    L.wait(function() return L.row_is(L.LHELLO, "WELCOME,") end, 300, "the welcome")
+    L.expect(L.LHELLO + 1, "VCS")
     L.wait_list("the games, after the welcome")
     L.expect(1, "VCS")
 

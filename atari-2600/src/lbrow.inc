@@ -26,9 +26,9 @@ LLT:    ldy     #TDCUR
         jsr     NDIG
         sec                     ; and the '/'
         adc     LCCOL
-LLW:    eor     #$FF            ; FNTCOL - the width
+LLW:    eor     #$FF            ; TCOLS - the width
         sec
-        adc     #FNTCOL
+        adc     #TCOLS
         sta     LCCOL
         rts
 
@@ -48,12 +48,19 @@ LR0:    sta     FNRSEL+FH_TCHR
 
         ; The name, from column 1 up to a space before the count. Both
         ; records put it at offset 1.
+        ;
+        ; Both loops look at the frame timer every column: a 36-column row
+        ; takes ten lines or more, and a blank frame that ends inside one
+        ; must still end on time (FNFCHK keeps X and Y).
         lda     #GDNAME
         clc
         adc     LOFF
         tay
         ldx     #1
-LRN:    txa
+LRN:    bit     TIMINT
+        bpl     LRN1
+        jsr     FNFCHK
+LRN1:   txa
         clc
         adc     #1
         cmp     LCCOL
@@ -64,7 +71,10 @@ LRN:    txa
         iny
         inx
         bne     LRN             ; always
-LRP:    cpx     LCCOL
+LRP:    bit     TIMINT
+        bpl     LRP1
+        jsr     FNFCHK
+LRP1:   cpx     LCCOL
         bcs     LRC
         lda     #' '
         sta     FNRSEL+FH_TCHR
@@ -88,8 +98,8 @@ LRCT:   ldy     #TDCUR
         jsr     TDEC
         jmp     FNENDR
 
-; RECPTR -- LPTRL/H = record A of the page in the reply window. Fourteen
-; tables reach offset 504, past what an index register can, so it is a
+; RECPTR -- LPTRL/H = record A of the page in the reply window. Nine tables
+; reach offset 327, past what an index register can, so it is a
 ; pointer and the loads are (zp),y: an indirect LOAD is fine, only an
 ; indirect store is banned.
 RECPTR: tax
@@ -170,19 +180,24 @@ PUTS1:  lda     (FNPTRL),y
         beq     PUTS2
         sta     FNRSEL+FH_TCHR
         iny
-        cpy     #FNTCOL
+        cpy     #TCOLS
         bne     PUTS1
 PUTS2:  rts
 
 ; BLPATH -- path buffer X (an FP_SEL op) on row A, rendered by the cartridge:
-; the only way to show a string that lives behind a write-only page.
-BLPATH: stx     FNRSEL+FH_PATHO
+; the only way to show a string that lives behind a write-only page. FB_PATH
+; keeps the row's colour, which may be another bank's, so an empty row goes
+; first to give it this bank's.
+BLPATH: jsr     FNROWA
+        jsr     FNENDR
+        stx     FNRSEL+FH_PATHO
+        lda     KTROW
         sta     FNRSEL+FH_BLTDL
         lda     #0
         sta     FNRSEL+FH_BLTSL
         sta     FNRSEL+FH_BLTSH
         sta     FNRSEL+FH_BLTDH
-        lda     #FNTCOL
+        lda     #TCOLS
         sta     FNRSEL+FH_BLTCN
         lda     #FB_PATH
         jmp     FNBGO

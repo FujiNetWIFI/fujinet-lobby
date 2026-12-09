@@ -15,7 +15,7 @@
 #   QA_ENDPOINT=...   QA mode's /games     (https://qalobby.fujinet.online/games)
 #   PLATFORM=...      the platform tag     (atari2600)
 #   FN2600=...        the cartridge tree, for the equate check (optional)
-#   MONO=1            every row white, for emu's raster check
+#   MONO=1            every row's text white
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -56,6 +56,8 @@ EXTRA+=",FH_BLTDL=FN_HOT_BLIT_DL,FH_BLTDH=FN_HOT_BLIT_DH"
 EXTRA+=",FH_BLTCN=FN_HOT_BLIT_CNT,FH_BLTGO=FN_HOT_BLIT_GO,FB_RAW=FN_BLIT_RAW"
 EXTRA+=",FB_TEXT=FN_BLIT_TEXT,FB_PATH=FN_BLIT_PATH,FB_TCELL=FN_BLIT_TCELL"
 EXTRA+=",FNTCOL=FN_T_COLS,FNTROW=FN_T_ROWS"
+EXTRA+=",FB_K36=FN_BLIT_K36,K36COL=FN_K36_COLS,K36ROW=FN_K36_ROWS"
+EXTRA+=",K36BK0=FN_K36_BANK0,K36NBK=FN_K36_NBANK,K36BACK=FN_K36_BACK"
 if [ -f "$FN2600/firmware/include/fuji_mailbox.h" ]; then
     python3 tools/checkdefs.py "$FN2600/firmware/include/fuji_mailbox.h" \
         src/fujinet.inc --extra "$EXTRA"
@@ -77,7 +79,7 @@ done
 
 BANKS=(lblist lbfetch lbprep edit boot menu lbpaint)
 TAIL=lbtail
-TROWS=21
+TROWS=14
 
 # p2bin prints "(N Bytes)" -- the span it actually transferred out of the .p.
 emitted() {
@@ -120,7 +122,9 @@ for b in "${BANKS[@]}"; do
     emitted "build/$b.p" "build/$b.bin" '$1000-$17FF' >/dev/null
     assert_fits "$b"
     # The real headroom, from the listing: p2bin's count leaves out DS gaps.
-    python3 tools/checkbanks.py "build/$b.lst" 0x1800 "$b"
+    # Up to $17FD, where the 36-column kernel comes back (fujidisp36.inc ORGs
+    # its jump there, so that ORG is deliberate).
+    python3 tools/checkbanks.py "build/$b.lst" 0x17FD "$b"
     rc=$(rcoltb "$b")
     [ -n "$rc" ] && data+=(--data "$bank:\$$rc-\$$(printf '%04X' $((0x$rc + TROWS - 1)))")
     bank=$((bank + 1))

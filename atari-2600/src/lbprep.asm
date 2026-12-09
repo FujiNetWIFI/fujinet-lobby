@@ -70,12 +70,8 @@ SURELA  EQU     8               ; launches after a reply not ours, in all
 
         ORG     $1000
 
-; The display kernel first, at the same address in every bank: its timing is
-; cycle-exact, and a branch that crosses a page costs a cycle.
-        jmp     START
-        INCLUDE "fujidisp.inc"
-
-START:  lda     CFFLAG
+START:  jsr     K36ON
+        lda     CFFLAG
         and     #CFF_EDIT
         beq     ST1
         lda     CFFLAG
@@ -91,7 +87,7 @@ ST1:    lda     CFSUB
 ; PR_NAME: C's register_user(), with the screen up. Every row is composed
 ; before the first launch: the cart defers rows while a transaction is out.
 ST2:    jsr     NAMEMT
-        jsr     FNCLS           ; CONFIG's boot screen is still on the planes
+        jsr     FNCLS           ; the keyboard's rows, after a rename
         lda     #(STITLE)&$FF
         sta     FNPTRL
         lda     #(STITLE)>>8
@@ -638,5 +634,6 @@ SSTART: DB      "STARTING..",0
         LBRCOLS COLPTH
 
         INCLUDE "fujilib.inc"
+        INCLUDE "fujidisp36.inc"
 
         END

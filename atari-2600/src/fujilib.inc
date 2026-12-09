@@ -169,13 +169,16 @@ FNACK1: lda     #FNEOK
 ;
 ; FNROWA -- begin text row A.
 FNROWA: sta     FNRSEL+FH_TROW
+        sta     KTROW
         rts
 
-; FNENDR -- render the composed row. A = 0 on return; X and Y are kept.
+; FNENDR -- render the composed row. A = 0 on return; X and Y are kept. On the
+; 36-column kernel the cartridge holds each row's colour, so the row takes the
+; bank's RCOLTB entry with it, as TEND's attribute.
 ;
 ; THE REAL CARTRIDGE HAS ONE ROW SLOT AND NO QUEUE. FH_TEND only asks core0 to
 ; render, and core0 renders from the one row buffer the next FH_TROW starts
-; over -- so a row begun before the last one is on the planes takes its place,
+; over -- so a row begun before the last one is rendered takes its place,
 ; and the last one is simply never drawn. MAME and Stella render inside the
 ; store and cannot show it. fuji_mailbox.h's rule is to wait for FN_B_TEXTGEN
 ; to flip bit 7 before the next row, and this is that wait.
@@ -186,8 +189,13 @@ FNROWA: sta     FNRSEL+FH_TROW
 FNENDR: jsr     FNFCHK
         lda     FNBTXG
         sta     LBGEN
-        lda     #0
+        txa
+        pha
+        ldx     KTROW
+        lda     RCOLTB,x
         sta     FNRSEL+FH_TEND
+        pla
+        tax
         jmp     FNGWAIT
 
 ; FNBGO -- fire the blit already latched, with transform A, and wait for it
@@ -228,7 +236,7 @@ FNGW9:  lda     #0
 
 ; FNCLS -- blank every text row.
 ;
-; THE TEXT PLANES ARE CARTRIDGE STATE AND SURVIVE A BANK SWITCH, so a screen
+; THE TEXT ROWS ARE CARTRIDGE STATE AND SURVIVE A BANK SWITCH, so a screen
 ; that simply does not paint a row inherits whatever the previous screen left
 ; in it. The wifi list shipped once with a stray "LOBBY" sitting under it,
 ; left behind by the hosts action menu three banks earlier.
@@ -241,7 +249,7 @@ FNCLS1: txa
         jsr     FNROWA
         jsr     FNENDR
         inx
-        cpx     #FNTROW
+        cpx     #TROWS
         bcc     FNCLS1
         rts
 
@@ -258,6 +266,7 @@ FNCLS1: txa
 ; field of GET_ADAPTERCONFIG_EXTENDED that a client wants lives below that.
         IFDEF   FNLRRPL
 FNRRPL: sta     FNRSEL+FH_TROW
+        sta     KTROW
 FNRR1:  lda     FNRPLY,x
         beq     FNRR2
         sta     FNRSEL+FH_TCHR
@@ -269,12 +278,13 @@ FNRR2:  jmp     FNENDR
 
 ; FNRSTR -- render the NUL-terminated string at FNPTRL/FNPTRH into text row A.
 FNRSTR: sta     FNRSEL+FH_TROW
+        sta     KTROW
         ldy     #0
 FNRS1:  lda     (FNPTRL),y
         beq     FNRS2
         sta     FNRSEL+FH_TCHR
         iny
-        cpy     #FNTCOL
+        cpy     #TCOLS
         bne     FNRS1
 FNRS2:  jmp     FNENDR
 
