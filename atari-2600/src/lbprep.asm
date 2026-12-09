@@ -242,8 +242,8 @@ GOLIST: sta     CFSUB
 ; ---------------------------------------------------------------------------
 ; JOIN -- C's mount(), with the table's urls in the window.
 ;
-; 1. Split client_url. "tnfs://ec.tnfs.io/a2600/game.bin" is host
-;    "ec.tnfs.io" and path "/a2600/game.bin"; with no scheme the host starts
+; 1. Split client_url. "tnfs://ec.tnfs.io/atari2600/game.a26" is host
+;    "ec.tnfs.io" and path "/atari2600/game.a26"; with no scheme the host starts
 ;    at once, as C's strstr() leaves it. No '/', an empty host or file, or a
 ;    host too long for a slot is C's "Invalid client file" -- checked before
 ;    anything is staged, so buffer 1 still holds the name.

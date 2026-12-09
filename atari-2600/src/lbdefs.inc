@@ -274,7 +274,7 @@ CFELEN  EQU     $BE             ; characters typed so far
 CFEFLD  EQU     $BF             ; which field is being edited
 
 ; Path buffers. Four, and every one is spoken for:
-;   0  the boot path, "/a2600/x.bin" -- what the boot bank boots
+;   0  the boot path, "/atari2600/x.a26" -- what the boot bank boots
 ;   1  the username; during a join, briefly, the server url
 ;   2  the game name, the tables screen's heading
 ;   3  the keyboard's scratch; during a join, the host

@@ -19,7 +19,7 @@ and `p2bin`, on `PATH` or in `~/asl`). `$FN2600` (default
 it is there, `tools/checkdefs.py` checks `src/fujinet.inc` against its
 `fuji_mailbox.h`.
 
-fujinet-config's LOBBY menu item boots `ec.tnfs.io:/a2600/lobby.bin`
+fujinet-config's LOBBY menu item boots `ec.tnfs.io:/atari2600/lobby.a26`
 (`fujinet-config/atari-2600/src/hosts.asm`).
 
 ## Controls
@@ -40,13 +40,13 @@ reset line. ← on the games list says so.
 - **Username**: appkey 0x0001/0x01/0x00, read under "STARTING..". None on
   the first run: the keyboard comes up and will not cancel. 2 to 8
   characters. Then "WELCOME," for 45 frames.
-- **Games**: `/games?bin=1&platform=a2600&pagesize=14&page=P`, 19-byte
+- **Games**: `/games?bin=1&platform=atari2600&pagesize=14&page=P`, 19-byte
   records. **Tables**: `/games/<type>?...`, 36-byte records. Fourteen rows a
   page, eleven in QA mode with two notes under them.
 - **Paging** is C's `change_selection()`: a full page means there may be
   another; paging past the last is a 404, retried once from page 0.
 - **QA mode** is `https://qalobby.fujinet.online/games`.
-- **Joining** is C's `mount()`: `/games/<type>/<id>?bin=1&platform=a2600`
+- **Joining** is C's `mount()`: `/games/<type>/<id>?bin=1&platform=atari2600`
   gives the server and client urls. The client url is split into host and
   path; a host slot already naming the host is reused, otherwise slot 8 is
   rewritten. Then MOUNT_HOST, the appkey `(1, 1, type)` = the server url, and
@@ -135,7 +135,7 @@ a copy of `fujinet-pc-rs232/build/dist` (cloud sections stripped from
 `fnconfig.ini`), `go build` of `../server` with a fresh
 `sqlite3 db/lobby.sqlite3 < lobby_schema.sql` on 8090 and another on 8091 for
 QA, `tnfsd` on the copy's `SD/`, all in one `unshare -rn` with `lo` up. POST
-rooms with `{"platform":"a2600","url":"tnfs://sd/a2600/boot.bin"}` clients,
+rooms with `{"platform":"atari2600","url":"tnfs://sd/a2600/boot.bin"}` clients,
 build with the test endpoints, then
 
     FUJINET_TCP=127.0.0.1:9995 SECS=120 ./run.sh listtest
