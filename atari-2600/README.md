@@ -1,12 +1,19 @@
 # The FujiNet Game Lobby on the Atari 2600
 
 The C client's lobby (`../clients/src/main.c`) on a console with a joystick,
-three buttons, twelve columns and 128 bytes of RAM: a list of games and how
-many are playing, FIRE to see a game's tables, FIRE again to join one.
+three buttons and 128 bytes of RAM: a list of games and how many are playing,
+FIRE to see a game's tables, FIRE again to join one.
 
-Built on 2600 CONFIG's engine, `fujinet-config/atari-2600` at `be99dd5`: its
-transport, framed kernel and selection bar, keyboard, SELECT menu, sounds and
-boot bank. The lobby's own banks follow `main.c`.
+Built on 2600 CONFIG's engine, `fujinet-config/atari-2600` at `be99dd5`, and
+its 36-column display from `1cfd04e`: transport, display, keyboard, SELECT
+menu, sounds and boot bank. The lobby's own banks follow `main.c`.
+
+The display is Omegamatrix's "36 Character Kernel (redux)" (AtariAge, 2021,
+used with his permission): 36 columns by 14 rows. Its glyphs are the operands
+of unrolled code, so the cartridge generates that code from the text it is
+sent (`vcs_k36.c` in `$FN2600`, `FN_BLIT_K36`) and serves it as banks of its
+own. `src/fujidisp36.inc`, CONFIG's, sets the TIA up in the blank and jumps
+in.
 
 ## Building
 
@@ -19,8 +26,12 @@ and `p2bin`, on `PATH` or in `~/asl`). `$FN2600` (default
 it is there, `tools/checkdefs.py` checks `src/fujinet.inc` against its
 `fuji_mailbox.h`.
 
-fujinet-config's LOBBY menu item boots `ec.tnfs.io:/atari2600/lobby.a26`
-(`fujinet-config/atari-2600/src/hosts.asm`).
+**It needs a cartridge with `FN_BLIT_K36`** (fujinet-firmware #2641). On one
+without it, the first frame jumps into a bank that is not there. So it is
+served as `ec.tnfs.io:/atari2600/lobby36.a26`, which the 36-column CONFIG's
+GAME LOBBY row boots (`fujinet-config/atari-2600/src/hosts.asm`). CONFIG is
+baked into the firmware, so the two always match: older firmware boots the
+old 12-column `lobby.a26`, which stays as it is.
 
 ## Controls
 
@@ -40,9 +51,9 @@ reset line. ← on the games list says so.
 - **Username**: appkey 0x0001/0x01/0x00, read under "STARTING..". None on
   the first run: the keyboard comes up and will not cancel. 2 to 8
   characters. Then "WELCOME," for 45 frames.
-- **Games**: `/games?bin=1&platform=atari2600&pagesize=14&page=P`, 19-byte
-  records. **Tables**: `/games/<type>?...`, 36-byte records. Fourteen rows a
-  page, eleven in QA mode with two notes under them.
+- **Games**: `/games?bin=1&platform=atari2600&pagesize=9&page=P`, 19-byte
+  records. **Tables**: `/games/<type>?...`, 36-byte records. Nine rows a
+  page, seven in QA mode with its note under them.
 - **Paging** is C's `change_selection()`: a full page means there may be
   another; paging past the last is a 404, retried once from page 0.
 - **QA mode** is `https://qalobby.fujinet.online/games`.
@@ -57,17 +68,22 @@ reset line. ← on the games list says so.
 ## The screen
 
 ```
-row 0       GAME LOBBY | # QA MODE #
-row 1       the username                       path buffer 1
-row 2       GAME  ONLINE | the game's name     path buffer 2
-rows 3-16   >NAME....... count                 players, or cur/max
-row 17      what went wrong
-rows 18-20  the keys
+row 0       GAME LOBBY | # QA MODE #               the title strip
+row 1       the username                            path buffer 1
+row 2       GAME ....................... ONLINE    or the game's name, buffer 2
+rows 3-11   >NAME ...................... count     players, or cur/max
+            (QA mode: rows 3-9, and its note on row 11)
+row 12      what is being fetched, or what went wrong
+row 13      FIRE=VIEW  SEL=MENU  RST=REFRESH
 ```
 
-A name too long for its row (seven columns beside a table's `1/4`) scrolls
-on the selected row, back and forth, resting at each end, as CONFIG's browser
-scrolls a long filename.
+Each row's colour travels with its text (TEND's attribute, from the bank's
+`RCOLTB`). The cartridge colours the title strip, and draws the selection bar
+behind the lowest row with a `>` in column 0, so an open menu's wins.
+
+A game's name (16 characters) always fits. A table's (up to 32) can be a few
+columns too long beside its count: it scrolls on the selected row, back and
+forth, resting at each end, as CONFIG's browser scrolls a long filename.
 
 ## The banks
 
@@ -81,7 +97,7 @@ scrolls a long filename.
 | 5 | `menu` | the SELECT menu (CONFIG's) |
 | 6 | `lbpaint` | paint the whole list screen from the reply window |
 
-**A whole page fits one 512-byte reply slice** (fourteen tables are 507
+**A whole page fits one 512-byte reply slice** (nine tables are 327
 bytes) and nothing in the list bank sends a transaction, so the page stays in
 the window: cursor moves, the scroll, the menu and a cancelled keyboard
 redraw from it with no round trip.
@@ -100,11 +116,13 @@ in, and the host slots are compared by hash and length.
 - `CFGOTO` resets the stack. A bank switch from inside APPVBL otherwise
   leaves its return addresses behind, and enough of them walk the stack into
   the variables.
-- The kernel is the first thing in every bank, at `$1003`, so its timing is
-  the same everywhere. `lbpaint` never shows a frame, but its paint needs the
-  kernel's `FNFCHK`.
-- `FNBGO` calls `FNFCHK`, as `FNENDR` does: the boot bar's twelve cell blits
-  outlast the blanking.
+- `fujidisp36.inc` is the LAST include in every bank: the kernel comes back
+  at `$17FD`, which it claims. `lbpaint` never shows a frame, but its paint
+  needs the display's `FNFCHK`.
+- `FNBGO` calls `FNFCHK`, as `FNENDR` does, so a run of blits cannot outlast
+  the blanking.
+- With no cartridge answering, the list bank runs blank frames: there are no
+  kernel banks to enter.
 - Banks that send nothing assemble none of the transport (`FNLTX`, `FNLGO`).
 - Lengths come from RAM (`LBNLEN`, `CFELEN`), not `FN_B_PATHLEN`, which lags
   a deferred SEED or COMMIT since fujinet-firmware #2541.
@@ -118,12 +136,14 @@ in, and the host slots are compared by hash and length.
 ## Tests
 
 `emu/*.lua` drive MAME against a live fujinet-pc and lobby server, and read
-the screen back from the text planes by glyph form, not decoded text: at 3x5
-`S` and `5` are the same picture.
+the screen back from the text the cartridge holds (`emu/k36.lua`, from the
+MAME device's `k36text` share). They follow the console's bank with a write
+tap on the bank select, because the cart's bank readback names the kernel's
+bank while a picture is drawn.
 
 | | |
 |---|---|
-| `listtest` | STARTING.., games, tables, paging and wrap, LEFT, RESET; `LIST14=1` a 404 on page 1; `DOWN=1` an unreachable server |
+| `listtest` | STARTING.., games, tables, paging and wrap, the scroll, the selection bar, LEFT, RESET; `LISTFULL=1` (nine games) a 404 on page 1; `DOWN=1` an unreachable server |
 | `menutest` | the menu, QA mode, NAME and CANCEL |
 | `nametest` | first run: STARTING.., then the keyboard; the 2-character minimum, ACCEPT, CLEAR; the key file |
 | `boottest` | `BOOT=1..5`: SD slot reused, slot 8 over TNFS, bad client url, missing file, table gone |
@@ -141,13 +161,15 @@ build with the test endpoints, then
     FUJINET_TCP=127.0.0.1:9995 SECS=120 ./run.sh listtest
 
 `run.sh` runs `~/Workspace/mame-a2600/a2600` by default (`MAME_DIR`,
-`MAME_EXE`); its cartridge device is grafted from `$FN2600/emu`.
+`MAME_EXE`); its cartridge device is grafted from `$FN2600/emu`, which has
+to have the 36-column kernel. MAME mis-draws columns 0 and 1 of this kernel,
+so judge a snapshot's pixels from column 2, or in Stella.
 
 ## Notes for anyone changing this
 
 - **A bank past `$17FF` is silently truncated** by `p2bin -r`. `build.sh`
   fails the build, and `tools/checkbanks.py` prints each bank's real
-  headroom. `lblist` has the least.
+  headroom, up to `$17FD`. `lbprep` has the least.
 - **Equates go before `ORG`, code inside it.** The other order assembles the
   transport at `$0000` and every `jsr` becomes `20 00 00`.
 - **`IF` conditions must resolve in AS's first pass.**

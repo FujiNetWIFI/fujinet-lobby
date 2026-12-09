@@ -38,7 +38,7 @@ $(HARNESSES): all
 
 # Where fujinet-config's LOBBY entry expects to find this.
 install: all
-	@echo "copy build/lobby.bin to ec.tnfs.io as /atari2600/lobby.a26"
+	@echo "copy build/lobby.bin to ec.tnfs.io as /atari2600/lobby36.a26"
 	@echo "  (fujinet-config/atari-2600/src/hosts.asm:LBPATH)"
 
 clean:

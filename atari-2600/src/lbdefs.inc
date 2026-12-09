@@ -2,21 +2,23 @@
 ;
 ; Equates only, so this is included BEFORE the ORG, next to fujinet.inc.
 ;
-; The engine under this lobby is fujinet-config/atari-2600 (be99dd5): its
-; transport, its framed kernel and selection bar, its keyboard, its SELECT
-; menu, its sounds and its boot bank. This file is that port's cfgdefs.inc
-; with the browser, copy and wifi equates taken out and the lobby's put in.
+; The engine under this lobby is fujinet-config/atari-2600 (be99dd5, and
+; 1cfd04e for the 36-column kernel): its transport, its display, its keyboard,
+; its SELECT menu, its sounds and its boot bank. This file is that port's
+; cfgdefs.inc with the browser, copy and wifi equates taken out and the
+; lobby's put in.
 ;
 ; The banks do not share code, they share ZERO PAGE. A bank switch replaces
 ; every byte of $1000-$17FF -- the high 2K is the mailbox in its entirety -- so
-; each bank carries its own copy of fujilib and fujidisp, and the only things
-; that cross are these variables and what the cartridge is holding: the text
-; planes, the reply window and the four path buffers.
+; each bank carries its own copy of fujilib and fujidisp36, and the only
+; things that cross are these variables and what the cartridge is holding: the
+; text rows, the reply window and the four path buffers.
 
 ; The bank trampoline and the rest of the tail's entry points, at FIXED
 ; addresses because the banks are assembled separately. lbtail.asm ORGs each
 ; one at its equate and fails the build if the routine before runs into it.
 CFGOTO  EQU     FNTAIL
+KGO     EQU     CFGOTO+3        ; CFGOTO without the stack reset: bank A, $1000
 SNDTIK  EQU     $1F2A           ; one frame of sound
 SNDERR  EQU     $1F49           ; play the error beep
 SNDMNU  EQU     $1F4D           ; play the menu's two-tone
@@ -33,22 +35,14 @@ CUEUP   EQU     15              ; a boot begins
 CUEOK   EQU     21              ; the image is in
 
 ; ---------------- the display ----------------
-TP0     EQU     $1800
-TP1     EQU     $1880
-TP2     EQU     $1900
-TP3     EQU     $1980
-TP4     EQU     $1A00
-TP5     EQU     $1A80
+; Every bank draws on the 36-column kernel (fujidisp36.inc), which the
+; cartridge generates from the text it is sent.
+TROWS   EQU     K36ROW
+TCOLS   EQU     K36COL
 
-TROWS   EQU     21              ; FN_T_ROWS
-TCELLH  EQU     6               ; FN_T_CELL_H; the sixth line is always blank
-TLINES  EQU     TROWS*TCELLH    ; 126 scanlines of text
-
-; NTSC colours. The frame and the bar share COLUPF, so a bar row's stretch of
-; the frame sides takes the bar colour.
+; NTSC text colours, one per row. The title strip and the selection bar are
+; the cartridge's (vcs_k36.h); the boot bar's green is COLHI.
         IFDEF   MONO
-COLFRM  EQU     $01             ; black on screen, nonzero for the kernel
-COLBAR  EQU     $01
 COLTTL  EQU     $0E
 COLPTH  EQU     $0E
 COLTXT  EQU     $0E
@@ -56,8 +50,6 @@ COLERR  EQU     $0E
 COLHNT  EQU     $0E
 COLHI   EQU     $0E
         ELSE
-COLFRM  EQU     $9A             ; light blue
-COLBAR  EQU     $84             ; blue: the selection bar and the title strip
 COLTTL  EQU     $1E             ; gold
 COLPTH  EQU     $9C             ; light blue
 COLTXT  EQU     $0E             ; white
@@ -70,27 +62,29 @@ COLHI   EQU     $C8             ; green: the progress bar, the keyboard caret
 ;
 ;   row 0       GAME LOBBY | # QA MODE #     the title strip
 ;   row 1       THOMC                        the username, path buffer 1
-;   row 2       GAME  ONLINE | <game name>   the heading, buffer 2 in a game
-;   rows 3-16   the list: '>' gutter, name, count right-flushed
-;   row 17      status: what is being fetched, or what went wrong
-;   rows 18-20  the keys
+;   row 2       GAME ... ONLINE | <game>     the heading, buffer 2 in a game
+;   rows 3-11   the list: '>' gutter, name, count right-flushed
+;   row 12      status: what is being fetched, or what went wrong
+;   row 13      the keys
 LTITLE  EQU     0
 LNAME   EQU     1
 LHEAD   EQU     2
 LROW0   EQU     3               ; the first list row
-LROWS   EQU     14              ; list rows, and the page size asked for
-LROWQA  EQU     11              ; the page size in QA mode, as C's "- 3"
-LQNOT1  EQU     15              ; QA mode's two notes, under its shorter list
-LQNOT2  EQU     16
-LSTAT   EQU     17
-LHINT   EQU     18              ; rows 18-20
-LHELLO  EQU     9               ; the welcome: "WELCOME," and the name below
+LROWS   EQU     9               ; list rows, and the page size asked for
+LROWQA  EQU     7               ; the page size in QA mode, with room for
+LQNOTE  EQU     11              ;   its note under a blank row
+LSTAT   EQU     12
+LHINT   EQU     13
+LHELLO  EQU     6               ; the welcome: "WELCOME," and the name below
 
         IF      LROW0+LROWS<>LSTAT
         FATAL   "the list does not end on the status row"
         ENDIF
-        IF      LROW0+LROWQA>=LQNOT1
-        FATAL   "QA mode's notes overlap its list"
+        IF      (LROW0+LROWQA>=LQNOTE)||(LQNOTE>=LSTAT)
+        FATAL   "QA mode's note is not between its list and the status row"
+        ENDIF
+        IF      LHINT<>TROWS-1
+        FATAL   "the keys are not the last row"
         ENDIF
 
 ; LBRCOLS -- a list bank's row colour table, RCOLTB. ONE macro, so the list,
@@ -102,7 +96,7 @@ RCOLTB: DB      COLTTL,COLPTH,COLTTL
         DB      COLTXT
         ENDM
         DB      ST
-        DB      COLHNT,COLHNT,COLHNT
+        DB      COLHNT
         IF      *-RCOLTB<>TROWS
         FATAL   "RCOLTB is not one byte per row"
         ENDIF
@@ -217,16 +211,15 @@ CFTMPB  EQU     $8D
 EDCOL   EQU     $8F
 EDROW   EQU     $90
 
-; The display kernel's and the sound engine's.
-ROWN    EQU     $91             ; the text row the kernel is on
-ROWEND  EQU     $92             ; the scanline that row's ink ends at
-BARY    EQU     $93             ; 6 * the row with a '>' in column 0, or $FF
+; The display's and the sound engine's.
+BTPF1   EQU     $91             ; the boot bar's playfield mask, PF1 then PF2:
+BTPF2   EQU     $92             ;   the kernel reads the pair every frame
+K36PAR  EQU     $93             ; the 36-column kernel's frame: 0 or 4
 SNDPTR  EQU     $94             ; the next note in SNDTAB; 0 is idle
 SNDDUR  EQU     $95             ; frames left on this note, minus one
 SNDVOL  EQU     $96             ; AUDV0 for this cue; 0 when nothing plays
 SAVSP   EQU     $97             ; the stack pointer, while the kernel uses S
-BTPF    EQU     $98             ; the boot bar's PF2; only the boot bank's
-                                ;   kernel reads it
+KTROW   EQU     $98             ; the row being composed, for its colour
 
 ; Per-bank scratch, $99-$9B and $9C-$A2. No byte here is live in two banks at
 ; once and none is needed after a bank switch.

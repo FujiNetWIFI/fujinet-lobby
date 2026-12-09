@@ -1,8 +1,8 @@
 ; lblist.asm -- lobby bank 0: the screen.
 ;
-; The C client (clients/src/main.c) on twelve columns: a list of games with
-; how many are playing each, FIRE to see one game's tables, FIRE again to join
-; one, LEFT to go back. Pages of fourteen, crossed with the stick the way C's
+; The C client (clients/src/main.c) on 36 columns: a list of games with how
+; many are playing each, FIRE to see one game's tables, FIRE again to join
+; one, LEFT to go back. Pages of nine, crossed with the stick the way C's
 ; change_selection() crosses them.
 ;
 ; THE PAGE STAYS IN THE REPLY WINDOW. The paint bank draws it from there and
@@ -11,11 +11,11 @@
 ; scrolls back and forth the same way.
 ;
 ;   row 0       GAME LOBBY | # QA MODE #
-;   row 1       the username            (path buffer 1)
-;   row 2       GAME  ONLINE | the game (path buffer 2)
-;   rows 3-16   '>' name ........ count
-;   row 17      what went wrong
-;   rows 18-20  the keys
+;   row 1       the username                (path buffer 1)
+;   row 2       GAME ... ONLINE | the game  (path buffer 2)
+;   rows 3-11   '>' name ........ count
+;   row 12      what went wrong
+;   row 13      the keys
 
         CPU     6502
         INCLUDE "vcs.inc"
@@ -42,12 +42,8 @@ SCRLT   EQU     8               ; ...and moves a character this often
 
         ORG     $1000
 
-; The display kernel first, at the same address in every bank: its timing is
-; cycle-exact, and a branch that crosses a page costs a cycle.
-        jmp     START
-        INCLUDE "fujidisp.inc"
-
-START:  lda     CFFLAG
+START:  jsr     K36ON
+        lda     CFFLAG
         and     #CFF_MENU
         beq     ST1
         lda     CFFLAG
@@ -66,12 +62,13 @@ ST1:    lda     CFSUB
         beq     STHOLD
 
 ; LE_COLD. With no cartridge answering there is nothing to draw with: the
-; text planes ARE the cartridge.
+; kernel's banks ARE the cartridge. Blank frames, with VSYNC kept, forever.
         jsr     FNCHK
         beq     STC1
         lda     #LE_NOCART
         sta     CFSUB
-        jmp     RUN
+NOCART: jsr     FNFCHK
+        jmp     NOCART
 STC1:   lda     #PR_NAME        ; the username first, as C's register_user()
         sta     CFSUB
         lda     #BANKPRP
@@ -104,7 +101,7 @@ APPVBL: jsr     INREPT
         beq     AVHELO
         cmp     #LE_HOLD
         beq     AVHOLD
-AVX:    rts                     ; LE_NOCART: nothing to do
+AVX:    rts
 
 AVHELO: dec     CFTMR
         bne     AVX
@@ -434,5 +431,6 @@ SHMNT:  DB      "MOUNT ERR",0
         LBRCOLS COLERR
 
         INCLUDE "fujilib.inc"
+        INCLUDE "fujidisp36.inc"
 
         END

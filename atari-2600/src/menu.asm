@@ -2,13 +2,13 @@
 ; keyboard. CONFIG's menu bank with the lobby's items.
 ;
 ; The C client reaches refresh, QA mode, change name and back with R, Q, C and
-; ESC. This console has a joystick, one button, two console switches, and
-; twelve columns to name anything in. A chord or a long press would fit in
-; that budget, but neither PRINTS ITSELF -- so SELECT opens a list instead,
-; and every action arrives with its own name next to it.
+; ESC. This console has a joystick, one button and two console switches. A
+; chord or a long press would fit in that budget, but neither PRINTS ITSELF --
+; so SELECT opens a list instead, and every action arrives with its own name
+; next to it.
 ;
 ; A screen sets CFSUB to its MN_ number and switches here. The menu is an
-; OVERLAY: the text planes are the cartridge's and survive the switch, so this
+; OVERLAY: the text rows are the cartridge's and survive the switch, so this
 ; paints over rows MNROW0-1 .. MNROW0+MNMAX-1 and leaves the rest as the screen
 ; drew it. Choosing or cancelling sets CFF_MENU, puts the item (or MNNONE) in
 ; CFSUB and switches back; the screen acts on it and repaints, because only it
@@ -23,17 +23,17 @@
         INCLUDE "fujinet.inc"
         INCLUDE "lbdefs.inc"
 
-MNROW0  EQU     12              ; first item row; the title sits above it
+MNROW0  EQU     6               ; first item row; the title sits above it
 MNMAX   EQU     6               ; rows reserved, so a short menu still clears
+
+        IF      MNROW0+MNMAX>LSTAT
+        FATAL   "the menu runs into the status row"
+        ENDIF
 
         ORG     $1000
 
-; The display kernel first, at the same address in every bank: its timing is
-; cycle-exact, and a branch that crosses a page costs a cycle.
-        jmp     START
-        INCLUDE "fujidisp.inc"
-
-START:  ldx     CFSUB
+START:  jsr     K36ON
+        ldx     CFSUB
         lda     MNCNTT,x
         sta     CFMLEN
         lda     #0
@@ -169,11 +169,11 @@ MNE:    DB      "ACCEPT",0
         DB      "CANCEL",0
         DB      "CLEAR",0
 
-; Row colours: the list screen's, with the menu's last row in the status
-; row's place. The keyboard's rows differ, and nobody reads colour off a
-; menu laid over them for the second it is open.
+; Row colours for the rows the menu paints: the list screen's, which are all
+; plain text there, even over the keyboard.
         LBRCOLS COLTXT
 
         INCLUDE "fujilib.inc"
+        INCLUDE "fujidisp36.inc"
 
         END

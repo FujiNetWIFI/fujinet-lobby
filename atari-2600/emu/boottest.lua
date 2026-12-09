@@ -29,24 +29,23 @@ L.run(function()
                "the game to boot: the FUJI claim to go")
         L.check(not L.claimed(), "table " .. n .. " booted its game")
     elseif n == 3 then
-        L.wait(function() return L.row_is(17, "BAD CLIENT") end, 600,
+        L.wait(function() return L.row_is(L.LSTAT, "BAD CLIENT") end, 600,
                "BAD CLIENT")
-        L.check(L.row_is(17, "BAD CLIENT") and L.row_is(1, "THOMC"),
+        L.check(L.row_is(L.LSTAT, "BAD CLIENT") and L.row_is(1, "THOMC"),
                 "a client url with no file is refused, the name intact")
         L.press("fire")
         L.wait_list("the tables again")
         L.check(L.in_game() and L.sel() == 2, "FIRE goes back to the tables")
-        L.expect(17, "")
+        L.expect(L.LSTAT, "")
     elseif n == 5 then
-        L.wait(function() return L.keys(17)[0] ~= L.keys(17)[11]
-                                 and L.row(17):sub(1, 9) == "NO SERVER" end,
+        L.wait(function() return L.row(L.LSTAT):sub(1, 9) == "NO SERVER" end,
                600, "NO SERVER")
-        L.check(L.row(17):sub(1, 9) == "NO SERVER", "a table gone by the join says so: "
-                .. L.row(17))
+        L.check(L.row(L.LSTAT):sub(1, 9) == "NO SERVER", "a table gone by the join says so: "
+                .. L.row(L.LSTAT))
         L.press("fire")
         L.wait_list("the tables again")
-        L.check(L.in_game() and L.cnt() == 14, "and the tables come back, T05 gone")
-        L.expect(7, ">T06     1/4")   -- the cursor stays where it was, as C
+        L.check(L.in_game() and L.cnt() == 9, "and the tables come back, T05 gone")
+        L.expect(7, L.lrow(">T06", "1/4"))   -- the cursor stays where it was, as C
     else
         L.wait(function() return L.row_is(0, "BOOT FAILED") end, 900,
                "the boot to fail")

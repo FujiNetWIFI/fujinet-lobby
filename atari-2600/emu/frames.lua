@@ -31,7 +31,7 @@ local function judge(what)
     bad = bad + 1
     if bad <= 10 then
         print(string.format("BAD FRAME: %s in bank %d, state %d", what,
-                            sp:readv_u8(L.FNBBNK), sp:readv_u8(L.CFSUB)))
+                            L.bank(), sp:readv_u8(L.CFSUB)))
     end
 end
 
@@ -79,8 +79,12 @@ end)
 
 L.run(function()
     L.wait_list("the games")
-    L.frames(200)               -- FujiBlast's cut name scrolling
     L.press("down")
+    L.press("fire")             -- M.U.L.E.'s tables
+    L.wait_list("M.U.L.E.'s tables")
+    L.frames(200)               -- its cut name scrolling
+    L.press("left")
+    L.wait_list("the games, on M.U.L.E.")
     L.press("up")
     L.press("left")             -- POWER=CONFIG, drawn in APPVBL
     L.press("sel")              -- the menu
@@ -91,14 +95,14 @@ L.run(function()
     L.wait_list("the games again")
     L.press("fire")             -- a fetch, watched a frame at a time
     L.wait_list("the tables")
-    L.press("down", 14)         -- page 1
+    L.press("down", 9)          -- page 1
     L.wait_list("page 1")
     L.frames(30)
     L.press("sel")              -- the keyboard, by way of the menu
     L.frames(4)
     L.press("down", 2)
     L.press("fire")
-    L.wait(function() return L.ram(L.FNBBNK) == 3 end, 300, "the keyboard")
+    L.wait(function() return L.bank() == 3 end, 300, "the keyboard")
     L.frames(30)
     L.press("right", 3)
     L.press("down", 2)

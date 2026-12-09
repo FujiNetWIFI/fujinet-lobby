@@ -7,15 +7,15 @@
 ; are written through is write-only, so the only way to see them again is to
 ; ask the cartridge to render them.
 ;
-; THE CURSOR POSITION IS THE CHARACTER, as on the Intellivision. Twelve columns
-; by eight rows is 96 cells and ASCII 32..127 is 96 characters, so the grid is
-; exactly full with no shift key and no paging:
+; THE CURSOR POSITION IS THE CHARACTER, as on the Intellivision. Thirty-two
+; columns by three rows is 96 cells and ASCII 32..127 is 96 characters, so the
+; grid is exactly full with no shift key and no paging:
 ;
-;       ch = 32 + row*12 + col,  and cell 95 ($7F) is the backspace.
+;       ch = 32 + row*32 + col,  and cell 95 ($7F) is the backspace.
 ;
-; There is no inverse video on this display, so the cursor cannot be a
-; highlight. The row is shown by a '^' on the blank line beneath it, which is
-; why the grid is double-spaced.
+; Colour is per row on this display, so the cursor cannot be a highlighted
+; cell. Its column is shown by a '^' on the blank line beneath its row, which
+; is why the grid is double-spaced.
 ;
 ; Entry contract. The caller sets CFEFLD (which field), CFRET (which bank to
 ; come back to), and has already prepared path buffer 3 -- FP_SEED to edit the
@@ -34,19 +34,15 @@ EDROWT  EQU     0               ; title
 EDROWV  EQU     1               ; the value, tail-anchored
 EDROWL  EQU     2               ; "LEN nn/mm"
 EDROW0  EQU     4               ; first grid row; grid row r is EDROW0 + r*2
-EDGROWS EQU     8
-EDGCOLS EQU     FNTCOL          ; 12 -- the grid is exactly the screen width
-EDROWH  EQU     20              ; the hint
+EDGROWS EQU     3
+EDGCOLS EQU     32
+EDROWH  EQU     TROWS-1         ; the hint
 EDDEL   EQU     $7F             ; the last cell: backspace
 
         ORG     $1000
 
-; The display kernel first, at the same address in every bank: its timing is
-; cycle-exact, and a branch that crosses a page costs a cycle.
-        jmp     START
-        INCLUDE "fujidisp.inc"
-
-START:  lda     CFFLAG
+START:  jsr     K36ON
+        lda     CFFLAG
         and     #CFF_MENU
         bne     STMENU
 
@@ -134,16 +130,14 @@ AVCAR:  jsr     EDCARE
         rts
 
 ; ---------------------------------------------------------------------------
-; EDCH -- the character under the cursor, in A.
-; No temporary: row*12 is (row*3)*4, which is two adds and two shifts, and
-; EDGRID walks the grid by moving the cursor variables and so needs both
-; scratch bytes for its own loop.
+; EDCH -- the character under the cursor, in A. No temporary: EDGRID walks the
+; grid by moving the cursor variables and needs both scratch bytes for itself.
 EDCH:   lda     EDROW
-        asl     a               ; row * 2
-        clc
-        adc     EDROW          ; row * 3
-        asl     a               ; row * 6
-        asl     a               ; row * 12  -- at most 84
+        asl     a
+        asl     a
+        asl     a
+        asl     a
+        asl     a               ; row * 32  -- at most 64
         clc
         adc     EDCOL
         clc
@@ -186,7 +180,7 @@ EDT9:   rts
 ; leaves no debris.
 EDVAL:  lda     CFELEN          ; not FNPLNL: since fw #2541 a SEED is done in
         sec                     ;   the cart's own time, and FNPLNL lags it
-        sbc     #EDGCOLS
+        sbc     #TCOLS
         bcs     EDV1
         lda     #0
 EDV1:   sta     FNRSEL+FH_BLTSL
@@ -196,7 +190,7 @@ EDV1:   sta     FNRSEL+FH_BLTSL
         sta     FNRSEL+FH_BLTDL
         lda     #0
         sta     FNRSEL+FH_BLTDH
-        lda     #EDGCOLS
+        lda     #TCOLS
         sta     FNRSEL+FH_BLTCN
         lda     #FB_PATH
         jmp     FNBGO
@@ -243,7 +237,7 @@ EDD3:   pla
         rts
 
 ; ---------------------------------------------------------------------------
-; EDGRID -- the eight grid rows. Drawn once; the cursor never changes them.
+; EDGRID -- the grid rows. Drawn once; the cursor never changes them.
 ; EDCH derives the character from the cursor, so the cheapest way to walk the
 ; grid is to move the cursor over it and put it back afterwards. DRAW is also
 ; called when the action menu closes, where the cursor must survive.
@@ -387,17 +381,18 @@ TNAME:  DB      "YOUR NAME",0
 TLEN:   DB      "LEN ",0
 THINT:  DB      "FIRE SEL=OK",0
 
-; Row colours for the kernel. The caret rows -- the blank row under each grid
+; Row colours. The caret rows -- the blank row under each grid
 ; row, where the '^' sits -- are picked out, so the caret is easy to find.
 RCOLTB: DB      COLTTL,COLPTH,COLHNT,COLTXT
         REPT    EDGROWS
         DB      COLTXT,COLHI
         ENDM
-        DB      COLHNT
+        DB      COLTXT,COLTXT,COLTXT,COLHNT
         IF      *-RCOLTB<>TROWS
         FATAL   "RCOLTB is not one byte per row"
         ENDIF
 
         INCLUDE "fujilib.inc"
+        INCLUDE "fujidisp36.inc"
 
         END
