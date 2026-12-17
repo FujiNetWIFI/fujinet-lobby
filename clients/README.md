@@ -17,3 +17,21 @@ Details about implementing a game server or client and working with the Lobby Se
 On line docs are available at: http://lobby.fujinet.online/docs
 
 
+
+## ZX Spectrum
+
+`make zxspectrum` builds `r2r/zxspectrum/lobby.rom`, a 16K Interface 2 cartridge for the FujiNet
+card, which lives at `apps.irata.online:/zx-spectrum/lobby.rom`. The card boots it from slot 1; it
+unpacks the lobby to 8000h and runs it there, so it needs a 48K or bigger Spectrum. The lobby asks
+the server for platform `spectrum`.
+
+ENTER picks, BREAK goes back (from the games list, to CONFIG). CAPS SHIFT with 5-8, the same keys
+without CAPS SHIFT, or a Kempston stick move. R refreshes, Q switches to the QA lobby, C changes
+your name.
+
+The card boots cartridges only, for now. A game whose ZX client is a tape or a snapshot is
+refused with a message.
+
+The cartridge unpacks the lobby with Einar Saukas' ZX0 decoder (z88dk's
+`dzx0_standard.asm`, BSD 3-Clause, Copyright (c) 2021, Einar Saukas; the notice is in
+`src/zxspectrum/cart/dzx0_standard.asm`).

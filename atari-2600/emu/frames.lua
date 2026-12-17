@@ -1,82 +1,122 @@
--- frames.lua -- every frame must be 262 lines.
+-- frames.lua -- every picture starts on line 40 of a 262-line frame, on every
+-- screen, and VSYNC keeps its rhythm while the lobby talks to the FujiNet.
 --
--- The failure this exists for is silent. The seam line is inside a
--- WSYNC-bounded loop, so a seam that runs past cycle 76 does not glitch --
--- the next `sta WSYNC` is already on the following line and waits for the end
--- of THAT one, so the row quietly becomes seven scanlines instead of six. The
--- sibling port shipped exactly that: 142 lines of text, a 278-line frame, a
--- picture that rolls on anything that cares, and nothing on screen that
--- looked wrong.
+-- The failure this exists for is silent: work that outlasts the vertical
+-- blank delays the picture, or stops VSYNC, and the TV shows a jump or a
+-- roll. MAME's own screen does not. So the program's VSYNC and VBLANK writes
+-- are timed. Work may leave a frame blank, but a blank frame must still be
+-- within BLANKSLACK lines of 262.
 --
--- Not by counting frames spent in a bank: that measures where the program is,
--- not whether anything is on screen. Not by sampling the screen either --
--- screen:pixel() reads a bitmap MAME updates on its own schedule. What is
--- unambiguous is the program's own VSYNC: tap the write and measure the gap.
+-- MAME's cart answers inside the store that launches a transaction, so a
+-- wait would never wait. A real cart, or the desktop, takes a round trip:
+-- ACKSEQ is held back for LAG seconds after each launch.
 --
---   ./run.sh layout frames
---   DRIVE_LUA=emu/drive.lua ./run.sh lobby frames
---
--- BANK 1 IS EXCLUDED. It renders between chunk reads with the picture up, so
--- a frame in which a round trip landed is allowed to be long; every other
--- bank is not. Set STRICT=1 to hold it to 262 as well.
+-- It ends by joining a table on page 1, which boots the rig's boot.bin.
+-- Judging stops when the swap stub runs from RAM: the next frame is the game's.
 
-if os.getenv("DRIVE_LUA") then dofile(os.getenv("DRIVE_LUA")) end
+local L = dofile((os.getenv("A2600_EMU") or ".") .. "/lobby.lua")
 
-local FRAME  = 1 / 59.92
-local LINE   = FRAME / 262
-local BANKFT = 1                -- BANKFET in src/lbdefs.inc
-local STRICT = os.getenv("STRICT") ~= nil
-local SETTLE = tonumber(os.getenv("SETTLE") or "30")
+local LINES, PICTURE, BLANKSLACK = 262, 40, 6
+local LINE = 76 / 1193182               -- seconds per scanline, NTSC
+local LAG = 0.02                        -- seconds per round trip
+local FNRSEL, FR_SEQ, FNCMT, FNACKS = 0x1D00, 0x10, 0x1DFF, 0x1F00
 
-local hist = {}
-local last, lastbank, n, bad = nil, 0, 0, 0
+local sp = L.sp()
+local cpu = manager.machine.devices[":maincpu"]
+local function now() return manager.machine.time:as_double() end
+local last, pic, swapped = nil, false, false
+local n, nblank, bad = 0, 0, 0
 
-local sp = manager.machine.devices[":maincpu"].spaces["program"]
-
-local function report()
-    local keys = {}
-    for k in pairs(hist) do keys[#keys + 1] = k end
-    table.sort(keys)
-    local out = {}
-    for _, k in ipairs(keys) do
-        out[#out + 1] = string.format("%d:%d", k, hist[k])
-    end
-    print("LINES " .. table.concat(out, " "))
-    if n == 0 then
-        print("FRAMES: FAIL -- no frames seen at all")
-    elseif bad == 0 then
-        print(string.format("FRAMES: PASS -- %d frames, every one 262 lines",
-                            n))
-    else
-        print(string.format("FRAMES: FAIL -- %d of %d frames were not 262",
-                            bad, n))
+local function judge(what)
+    bad = bad + 1
+    if bad <= 10 then
+        print(string.format("BAD FRAME: %s in bank %d, state %d", what,
+                            L.bank(), sp:readv_u8(L.CFSUB)))
     end
 end
 
-_G._frames = sp:install_write_tap(0x00, 0x00, "vsync", function(off, data, mask)
-    if (data & 0x02) == 0 then return end          -- VSYNC going ON only
-    local t = manager.machine.time:as_double()
-    local bank = sp:readv_u8(0x1F0E)               -- FN_B_BANK
+_G._frames = sp:install_write_tap(0x00, 0x00, "vsync", function(_, data)
+    if (data & 0x02) == 0 or swapped then return end   -- VSYNC going on only
+    if cpu.state["PC"].value < 0x1000 then swapped = true return end
+    local t = now()
     if last then
-        local gap = t - last
-        local lines = math.floor(gap / LINE + 0.5)
+        local lines = math.floor((t - last) / LINE + 0.5)
         n = n + 1
-        hist[lines] = (hist[lines] or 0) + 1
-        -- The first frames follow a cold start that has already spent time on
-        -- the mailbox, so they are histogrammed but not judged.
-        local excused = (not STRICT)
-                        and (bank == BANKFT or lastbank == BANKFT)
-        if lines ~= 262 and n > SETTLE and not excused then
-            bad = bad + 1
-            if bad <= 20 then
-                print(string.format(
-                    "BAD FRAME #%d: %d lines at %.2fs, bank %d -> %d",
-                    bad, lines, t, lastbank, bank))
+        if pic then
+            if lines ~= LINES then judge(string.format("%d lines with a picture", lines)) end
+        else
+            nblank = nblank + 1
+            if math.abs(lines - LINES) > BLANKSLACK then
+                judge(string.format("%d lines, blank", lines))
             end
         end
-        if n % 600 == 0 then report() end
     end
-    last, lastbank = t, bank
+    last, pic = t, false
 end)
 
-_G._frames_stop = emu.add_machine_stop_notifier(function() report() end)
+_G._framesvb = sp:install_write_tap(0x01, 0x01, "vblank", function(_, data)
+    if (data & 0x02) ~= 0 or not last or swapped then return end
+    pic = true
+    local line = math.floor((now() - last) / LINE + 0.5)
+    if line ~= PICTURE then judge(string.format("a picture starting on line %d", line)) end
+end)
+
+-- The launch is FR_SEQ armed, then the commit carrying the sequence. Until
+-- LAG has passed, FNACKS reads as the sequence before it.
+local armed, held, until_t = false, nil, 0
+_G._framesarm = sp:install_write_tap(FNRSEL, FNCMT, "launch", function(off, data)
+    if off == FNCMT then
+        if armed then held, until_t = (data - 1) & 0xFF, now() + LAG end
+        armed = false
+    else
+        armed = off == FNRSEL + FR_SEQ
+    end
+end)
+_G._framesack = sp:install_read_tap(FNACKS, FNACKS, "ackseq", function(_, data)
+    if held and now() < until_t then return held end
+    held = nil
+end)
+
+L.run(function()
+    L.wait_list("the games")
+    L.press("down")
+    L.press("fire")             -- M.U.L.E.'s tables
+    L.wait_list("M.U.L.E.'s tables")
+    L.frames(200)               -- its cut name scrolling
+    L.press("left")
+    L.wait_list("the games, on M.U.L.E.")
+    L.press("up")
+    L.press("left")             -- POWER=CONFIG, drawn in APPVBL
+    L.press("sel")              -- the menu
+    L.frames(30)
+    L.press("down", 2)
+    L.press("up", 2)
+    L.press("sel")
+    L.wait_list("the games again")
+    L.press("fire")             -- a fetch, watched a frame at a time
+    L.wait_list("the tables")
+    L.press("down", 9)          -- page 1
+    L.wait_list("page 1")
+    L.frames(30)
+    L.press("sel")              -- the keyboard, by way of the menu
+    L.frames(4)
+    L.press("down", 2)
+    L.press("fire")
+    L.wait(function() return L.bank() == 3 end, 300, "the keyboard")
+    L.frames(30)
+    L.press("right", 3)
+    L.press("down", 2)
+    L.press("sel")
+    L.frames(30)
+    L.press("down")
+    L.press("fire")             -- CANCEL
+    L.wait_list("the list after CANCEL")
+    L.frames(30)
+    L.press("fire")             -- join: the prep bank, then the boot bank
+    L.wait(function() return swapped end, 1500, "the game to boot")
+
+    print(string.format("FRAMES %d, %d blank", n, nblank))
+    L.check(n > 300 and bad == 0,
+            string.format("%d frames, %d with a late picture, a short frame or a blank one "
+                          .. "more than %d lines from 262", n, bad, BLANKSLACK))
+end)

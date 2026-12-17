@@ -21,13 +21,13 @@ func txGameServerGetAll() (output GameServerClientSlice, err error) {
 // but that would require to change the protocol with the client: they will have to send the latest client received
 func txGameServerGetBy(platform string, appkey int, pagesize int, offset int) (output GameServerClientSlice, err error) {
 
-	// LIKE is used to match the platform by partial match. e.g. "spectrum" will match "spectrum48", "spectrum128".
-	// Note that SQLite LIKE operator is case-insensitive. It means "A" LIKE "a" is true.
+	// The platform is matched exactly, so "spectrum" does not match "spectrum48".
+	// The match is case-insensitive (COLLATE NOCASE).
 	if appkey == -1 {
 		// Sort by Game (so client can efficiently group by game name), Status (so OFFLINE stay at the bottom), Curplayers (so populated servers are at the top), and finally Server name
-		err = DATABASE.Select(&output, "SELECT * FROM GameServerClients WHERE client_platform LIKE $1 ORDER BY Game, Status DESC, Curplayers DESC, Server LIMIT $2 OFFSET $3", "%"+platform+"%", pagesize, offset)
+		err = DATABASE.Select(&output, "SELECT * FROM GameServerClients WHERE client_platform = $1 COLLATE NOCASE ORDER BY Game, Status DESC, Curplayers DESC, Server LIMIT $2 OFFSET $3", platform, pagesize, offset)
 	} else {
-		err = DATABASE.Select(&output, "SELECT * FROM GameServerClients WHERE client_platform LIKE $1 AND appkey=$2 ORDER BY Status DESC, Lastping DESC LIMIT $3 OFFSET $4", "%"+platform+"%", appkey, pagesize, offset)
+		err = DATABASE.Select(&output, "SELECT * FROM GameServerClients WHERE client_platform = $1 COLLATE NOCASE AND appkey=$2 ORDER BY Status DESC, Lastping DESC LIMIT $3 OFFSET $4", platform, appkey, pagesize, offset)
 	}
 
 	if err != nil {
@@ -48,10 +48,10 @@ func txGameSummaryGetBy(platform string, pagesize int, offset int) (output GameS
 	err = DATABASE.Select(&output, `--sql
 		SELECT Appkey, Game,
 			SUM(CASE WHEN Status = 'online' THEN Curplayers ELSE 0 END) AS players
-		FROM (SELECT DISTINCT Serverurl, Appkey, Game, Status, Curplayers FROM GameServerClients WHERE client_platform LIKE $1)
+		FROM (SELECT DISTINCT Serverurl, Appkey, Game, Status, Curplayers FROM GameServerClients WHERE client_platform = $1 COLLATE NOCASE)
 		GROUP BY Appkey, Game
 		ORDER BY (players > 0) DESC, Game COLLATE NOCASE, Game, Appkey
-		LIMIT $2 OFFSET $3`, "%"+platform+"%", pagesize, offset)
+		LIMIT $2 OFFSET $3`, platform, pagesize, offset)
 
 	if err != nil {
 		DB.Printf("%s error: (%s)", extendedFnName(), err)
@@ -68,8 +68,8 @@ func txGameServerListGetBy(platform string, appkey int, pagesize int, offset int
 	// The view has one row per client, collapse to distinct servers so a server with several matching clients is listed once.
 	err = DATABASE.Select(&output, `--sql
 		SELECT id, Server, Maxplayers, Curplayers
-		FROM (SELECT DISTINCT id, Server, Serverurl, Maxplayers, Curplayers, Status FROM GameServerClients WHERE client_platform LIKE $1 AND appkey = $2)
-		ORDER BY Status DESC, Curplayers DESC, Server, Serverurl LIMIT $3 OFFSET $4`, "%"+platform+"%", appkey, pagesize, offset)
+		FROM (SELECT DISTINCT id, Server, Serverurl, Maxplayers, Curplayers, Status FROM GameServerClients WHERE client_platform = $1 COLLATE NOCASE AND appkey = $2)
+		ORDER BY Status DESC, Curplayers DESC, Server, Serverurl LIMIT $3 OFFSET $4`, platform, appkey, pagesize, offset)
 
 	if err != nil {
 		DB.Printf("%s error: (%s)", extendedFnName(), err)
@@ -85,7 +85,7 @@ func txGameInstanceGetBy(platform string, appkey int, id int) (instance GameInst
 
 	var instances []GameInstance
 
-	err = DATABASE.Select(&instances, "SELECT Serverurl, client_url FROM GameServerClients WHERE client_platform LIKE $1 AND appkey = $2 AND id = $3 ORDER BY Serverurl LIMIT 1", "%"+platform+"%", appkey, id)
+	err = DATABASE.Select(&instances, "SELECT Serverurl, client_url FROM GameServerClients WHERE client_platform = $1 COLLATE NOCASE AND appkey = $2 AND id = $3 ORDER BY Serverurl LIMIT 1", platform, appkey, id)
 
 	if err != nil {
 		DB.Printf("%s error: (%s)", extendedFnName(), err)
@@ -97,6 +97,27 @@ func txGameInstanceGetBy(platform string, appkey int, id int) (instance GameInst
 	}
 
 	return instances[0], true, nil
+}
+
+// Retrieve the game name already registered under an appkey by any server other than
+// serverurl, so a server can still rename its game while it is the only one of its type.
+// found is false when no other server uses the appkey.
+func txGameNameGetByAppkey(appkey int, serverurl string) (game string, found bool, err error) {
+
+	var games []string
+
+	err = DATABASE.Select(&games, "SELECT Game FROM GameServer WHERE appkey = $1 AND Serverurl <> $2 ORDER BY rowid LIMIT 1", appkey, serverurl)
+
+	if err != nil {
+		DB.Printf("%s error: (%s)", extendedFnName(), err)
+		return "", false, err
+	}
+
+	if len(games) == 0 {
+		return "", false, nil
+	}
+
+	return games[0], true, nil
 }
 
 // Upsert new GameServer with client input.
