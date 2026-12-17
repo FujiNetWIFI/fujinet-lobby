@@ -21,8 +21,9 @@ On line docs are available at: http://lobby.fujinet.online/docs
 ## ZX Spectrum
 
 `make zxspectrum` builds `r2r/zxspectrum/lobby.rom`, a 16K Interface 2 cartridge for the FujiNet
-card. The card boots it from slot 1; it unpacks the lobby to 8000h and runs it there, so it needs
-a 48K or bigger Spectrum. The lobby asks the server for platform `spectrum`.
+card, which lives at `apps.irata.online:/zx-spectrum/lobby.rom`. The card boots it from slot 1; it
+unpacks the lobby to 8000h and runs it there, so it needs a 48K or bigger Spectrum. The lobby asks
+the server for platform `spectrum`.
 
 ENTER picks, BREAK goes back (from the games list, to CONFIG). CAPS SHIFT with 5-8, the same keys
 without CAPS SHIFT, or a Kempston stick move. R refreshes, Q switches to the QA lobby, C changes
