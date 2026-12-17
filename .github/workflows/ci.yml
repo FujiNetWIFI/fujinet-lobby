@@ -28,6 +28,7 @@ jobs:
           - msdos
           - msxrom
           - pmd85
+          - zxspectrum
 
     continue-on-error: true
 
