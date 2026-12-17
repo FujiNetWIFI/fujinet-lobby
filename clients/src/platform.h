@@ -17,6 +17,7 @@
 #include "model2/vars.h"
 #include "msx/vars.h"
 #include "pmd85/vars.h"
+#include "zxspectrum/vars.h"
 
 
 

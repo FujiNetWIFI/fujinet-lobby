@@ -11,6 +11,7 @@ PLATFORMS += msdos
 PLATFORMS += model2
 PLATFORMS += msxrom
 PLATFORMS += pmd85
+PLATFORMS += zxspectrum
 
 # You can run 'make <platform>' to build for a specific platform,
 # or 'make <platform>/<target>' for a platform-specific target.
@@ -114,4 +115,24 @@ msdos/disk-post::
 
 atari/r2r-post::
 	cp $(R2R_DIR)/atari/$(PRODUCT).com $(R2R_DIR)/atari/$(PRODUCT).xex
+
+# ZX Spectrum: the lobby runs from RAM at 8000h, as CONFIG does: no tape
+# loader, the stack under FF58h, a map to check BSS against it.
+LDFLAGS_EXTRA_ZXSPECTRUM = -pragma-define:CRT_DISABLELOADER=1 \
+  -pragma-define:REGISTER_SP=0xFF58 -pragma-define:CLIB_EXIT_STACK_SIZE=0 -m
+
+# The card boots it as a 16K Interface 2 cartridge, lobby.rom, which unpacks
+# it to 8000h (src/zxspectrum/cart/lobbycart.asm). It needs 48K.
+CART_ZXSPECTRUM = src/zxspectrum/cart
+
+zxspectrum/executable-post::
+	rm -rf $(OBJ_DIR)/cart
+	mkdir -p $(OBJ_DIR)/cart
+	cp $(CART_ZXSPECTRUM)/*.asm $(OBJ_DIR)/cart/
+	z88dk-zx0 -f $(EXECUTABLE:.tap=.bin) $(OBJ_DIR)/cart/lobby.zx0
+	cd $(OBJ_DIR)/cart && z88dk-z80asm -b -m -o=lobbycart.bin lobbycart.asm
+	python3 -c 'import sys; img = open(sys.argv[1], "rb").read(); \
+	  sys.exit("lobby.rom: %d bytes, more than 16K" % len(img)) if len(img) > 16384 else None; \
+	  open(sys.argv[2], "wb").write(img + b"\xff" * (16384 - len(img)))' \
+	  $(OBJ_DIR)/cart/lobbycart.bin $(R2R_PD)/$(PRODUCT_BASE).rom
 

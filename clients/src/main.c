@@ -214,6 +214,43 @@ DeviceSlot device_slots[FUJI_DEVICE_SLOT_COUNT];
   #define BOOT_DEVICE_SLOT (FUJI_DEVICE_SLOT_COUNT-1)
 #endif
 
+#ifdef __SPECTRUM__
+  #define PLATFORM "spectrum"
+  #define ACTION_VERB ", press"
+  #define BOOT_KEY "ENTER"
+  #define CONTINUE_KEY "ENTER"
+  #define BOOT_WORD "play"
+  #undef BACK_KEY
+  #define BACK_KEY "BREAK"
+  #undef SCREEN_WIDTH
+  #define SCREEN_WIDTH 32
+  #define CH_ESC KEY_BREAK
+  // CONFIG's screen (zxspectrum/conio.c): the title bar on row 0, the list's
+  // divider on row 1 with the list under it, a divider on row 18, the panel
+  // on rows 19-22 and the status bar on row 23
+  #define TITLE_IN_FRAME
+  #undef LIST_Y
+  #define LIST_Y 2
+  #define HEADER_Y 1
+  #define NO_RULE
+  #undef BOTTOM_PANEL_ROWS
+  #define BOTTOM_PANEL_ROWS 4
+  #define QA_NOTE_Y (BOTTOM_PANEL_Y-3)
+  #define QA_NOTE_2_Y (BOTTOM_PANEL_Y-2)
+  #define QA_NOTE_1 "QA is for testing new games"
+  #define QA_NOTE_2 "lobby.fujinet.online/docs"
+  #define PANEL_X(msg) 1
+  #define ELLIPSIS_WIDTH 30
+  // The Go desktop starts a tape inside the mount, so the server goes first
+  #define APPKEY_BEFORE_MOUNT
+  // The card boots only cartridges: reboot() says so and returns
+  #define REBOOT_MAY_RETURN
+  // CONFIG is the card's: it resets the Spectrum into it
+  #define NO_CONFIG_BOOT
+  #undef COLD_BOOT
+  #define COLD_BOOT zx_config()
+#endif
+
 #ifdef BUILD_MSDOS
   #define PLATFORM "msdos"
   #define ACTION_VERB ", press"
@@ -225,6 +262,8 @@ DeviceSlot device_slots[FUJI_DEVICE_SLOT_COUNT];
   #define LIST_X 1
 #elif defined(__MSX__)
   #define LIST_X 2 // the bar's pill caps go in the columns either side
+#elif defined(__SPECTRUM__)
+  #define LIST_X 1 // CONFIG's text starts there
 #else
   #define LIST_X 0
 #endif
@@ -238,7 +277,9 @@ DeviceSlot device_slots[FUJI_DEVICE_SLOT_COUNT];
     } while (0)
 #else
   #define FOOTER_X 0
-  #define ELLIPSIS_WIDTH SCREEN_WIDTH
+  #ifndef ELLIPSIS_WIDTH
+    #define ELLIPSIS_WIDTH SCREEN_WIDTH
+  #endif
   #define CLEAR_BOTTOM_PANEL cclearxy(0, BOTTOM_PANEL_Y, BOTTOM_PANEL_LEN)
 #endif
 
@@ -274,8 +315,8 @@ DeviceSlot device_slots[FUJI_DEVICE_SLOT_COUNT];
 #define cputcxy(x,y,c) do { gotoxy(x,y); cputc(c); } while (0)
 #define cclearxy(x,y,c) do { gotoxy(x,y); cclear(c); } while (0)
 
-// The 7800 and MSX give each kind of text its own colour (<platform>/conio.c)
-#if defined(__ATARI7800__) || defined(__MSX__)
+// The 7800, MSX and Spectrum give each kind of text its own colour (<platform>/conio.c)
+#if defined(__ATARI7800__) || defined(__MSX__) || defined(__SPECTRUM__)
   #define ROLE(r) textcolor(r)
 #else
   #define ROLE(r)
@@ -439,6 +480,8 @@ void banner(void) {
   cclearxy(0,0,SCREEN_WIDTH);
 #elif defined(FRAMED)
   draw_frame(qa_mode ? "## QA MODE ##" : "#FUJINET GAME LOBBY", username, BOTTOM_PANEL_Y-1);
+#elif defined(__SPECTRUM__)
+  zx_frame(qa_mode, username, qa_mode ? LOBBY_QA_ENDPOINT : LOBBY_ENDPOINT);
 #elif defined(__MSX__)
   msx_card(in_game ? game_name : "Games");
   ROLE(R_TEXT);
@@ -482,6 +525,9 @@ void display_list(int8_t old_selected) {
 
   if (old_selected<0)
   {
+#ifdef __SPECTRUM__
+    zx_list_head(in_game ? game_name : "Games", in_game ? "Players" : "Online");
+#else
 #ifdef __MSX__
     name = in_game ? "Table" : "Game";
 #else
@@ -521,6 +567,7 @@ void display_list(int8_t old_selected) {
 #ifdef __ADAM__
     vdp_vfill(MODE2_ATTR + ((unsigned int)(LIST_Y-2) << 8), HEADER_ATTR, 256);
 #endif
+#endif /* __SPECTRUM__ */
   }
 
 #ifdef HIGHLIGHT_ROW
@@ -550,6 +597,10 @@ void display_list(int8_t old_selected) {
       itoa(GAMES[j].players, buf, 10);
     }
 
+#ifdef __SPECTRUM__
+    // The selected name scrolls when it is longer than its room
+    zx_list_row(LIST_X, LIST_Y+j, LIST_W, in_game, name, buf, j == selected);
+#else
 #ifdef __MSX__
     // A server name can be longer than the card is wide. The list is fetched
     // again before it is drawn again, so cut it where it is.
@@ -573,6 +624,7 @@ void display_list(int8_t old_selected) {
     cclear(LIST_W-in_game-strlen(name)-strlen(buf));
     ROLE(R_COUNT);
     cputs((char *)buf);
+#endif /* __SPECTRUM__ */
   }
 
 #ifdef __MSX__
@@ -610,7 +662,7 @@ void display_list(int8_t old_selected) {
   panel_add(in_game ? "  [ESC] back  [C]hange name" : "  [C]hange name");
 #else
   CLEAR_BOTTOM_PANEL;
-#if !defined(BUILD_MSDOS) && !defined(FRAMED) && !defined(__MSX__)
+#if !defined(BUILD_MSDOS) && !defined(FRAMED) && !defined(__MSX__) && !defined(__SPECTRUM__)
   ROLE(R_RULE);
   gotoxy(0,BOTTOM_PANEL_Y-1);
   for(j=0;j<SCREEN_WIDTH/8;j++)
@@ -618,8 +670,10 @@ void display_list(int8_t old_selected) {
 #endif
   ROLE(R_HINT);
 
-#ifdef __MSX__
+#if defined(__MSX__)
   msx_footer(in_game, lobby.count>0);
+#elif defined(__SPECTRUM__)
+  zx_footer(in_game, lobby.count>0);
 #else
   if (lobby.count>0)
   {
@@ -674,7 +728,7 @@ void display_list(int8_t old_selected) {
   revers(1); cputs("C"); revers(0);
   cputs("hange name");
 #endif
-#endif /* __MSX__ */
+#endif /* __MSX__, __SPECTRUM__ */
 #endif
   ROLE(R_TEXT);
 }
@@ -775,8 +829,14 @@ void get_username() {
 #else
   ROLE(R_NOTE);
   cputsxy(LIST_X,8,"Enter your username:");
+#ifdef R_FIELD
+  // CONFIG's field: white on blue
+  ROLE(R_FIELD);
+  cputsxy(LIST_X,10,"           ");
+#else
   ROLE(R_TEXT);
   cputsxy(LIST_X,10,"[         ]");
+#endif
 
   while (1) {
     inputField(LIST_X+1,10,8,username);
@@ -906,6 +966,10 @@ void mount() {
   }
   
 
+#ifdef APPKEY_BEFORE_MOUNT
+  write_appkey(CREATOR_ID,APP_ID,game_type, strlen(INSTANCE.url), INSTANCE.url);
+#endif
+
   // Mount the file to the device/host slot
   fuji_mount_host_slot(slot);
 
@@ -920,11 +984,18 @@ void mount() {
   fuji_set_device_filename(0, slot, BOOT_DEVICE_SLOT, filename);
   fuji_mount_disk_image(BOOT_DEVICE_SLOT, 1);
 
+#ifndef APPKEY_BEFORE_MOUNT
   // Set the server url in this game type's app key:
   write_appkey(CREATOR_ID,APP_ID,game_type, strlen(INSTANCE.url), INSTANCE.url);  
+#endif
   
   // Reboot / run the game
   reboot();
+#ifdef REBOOT_MAY_RETURN
+  // It said why not
+  pause();
+  refresh_list(false);
+#endif
 
 }
 
