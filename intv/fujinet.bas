@@ -1,11 +1,8 @@
 ' fujinet.bas -- FujiNet mailbox transport + network/appkey primitives.
 ' Verbatim copy of fujinet-fujitzee/intv/fujinet.bas (which carries the
 ' #mb_err/#net_err 16-bit fix for an IntyBASIC v1.4.2 codegen bug --
-' fujinet-5cardstud/intv's older copy still has the 8-bit version), with
-' one addition: net_read_chunked, since no existing IntyBASIC FujiNet
-' client has ever needed to read a reply bigger than the 512-byte FN_RX
-' window in one logical fetch. Every game client caps its endpoints under
-' 512 bytes instead; the lobby's server list can't be capped that way.
+' fujinet-5cardstud/intv's older copy still has the 8-bit version), except
+' for api_call, which here copies the reply out and always closes.
 '
 ' Mailbox layout is the hand-synchronized copy of
 ' fujinet-firmware/pico/intellivision/firmware/fuji_mailbox.h. Do not change
@@ -74,6 +71,7 @@
 
     CONST OPEN_MODE_HTTP_GET_H = $0C
     CONST OPEN_TRANS_NONE = $00
+    CONST NET_NOT_FOUND = 170    ' NDeviceStatus error for an HTTP 404
 
     ' fn_ok: 1 = last transaction produced ACK, 0 = timeout or NAK.
     ' mb_err: FN_ERR value on failure (0 on timeout, since the RP2040 never answered).
@@ -240,43 +238,26 @@ net_close: PROCEDURE
 END
 
 ' ---------------------------------------------------------------------------
-' api_call: full round trip for a reply that fits in one FN_RX window (<=512
-' bytes) -- open, settle-poll status, read up to #net_readlen bytes, close.
-' Not used by the lobby's own list fetch (that needs net_read_chunked
-' instead, below); kept for anything else that wants the simple one-shot
-' form, matching every other IntyBASIC FujiNet client's usage.
+' api_call: GET the url staged at FN_TX and copy up to #net_readlen bytes of
+' the reply (512 at most, one FN_RX window) into SC_REPLY. Opens, polls the
+' status until the byte count settles, reads, and closes whatever happened.
+' fn_ok = 1 and #net_gotlen on success; on failure fn_ok = 0 and #net_err is
+' the network error, or 0 when the FujiNet itself did not answer.
 ' ---------------------------------------------------------------------------
-DIM ac_i
-DIM #ac_prev
+DIM ac_i, ac_ok
+DIM #ac_prev, #ac_idx
 api_call: PROCEDURE
+    #net_err = 0
+    #net_gotlen = 0
     GOSUB net_open
-    IF fn_ok = 0 THEN RETURN
+    IF fn_ok = 1 THEN GOSUB api_reply
 
-    #ac_prev = 0
-    FOR ac_i = 0 TO 19
-        WAIT
-        GOSUB net_status
-        IF fn_ok = 0 THEN RETURN
-        IF #net_avail > 0 AND #net_avail = #ac_prev THEN EXIT FOR
-        #ac_prev = #net_avail
-    NEXT ac_i
-
-    IF #net_avail < #net_readlen THEN #net_readlen = #net_avail
-
-    GOSUB net_read
+    ac_ok = fn_ok
     GOSUB net_close
+    fn_ok = ac_ok
 END
 
-' ---------------------------------------------------------------------------
-' net_open_settled: open + settle-poll status only, leaving the connection
-' open for the caller to drive net_read itself, possibly more than once.
-' Factored out of api_call so net_read_chunked can share the same settle
-' logic without also performing a single net_read/net_close.
-' ---------------------------------------------------------------------------
-net_open_settled: PROCEDURE
-    GOSUB net_open
-    IF fn_ok = 0 THEN RETURN
-
+api_reply: PROCEDURE
     #ac_prev = 0
     FOR ac_i = 0 TO 19
         WAIT
@@ -285,6 +266,16 @@ net_open_settled: PROCEDURE
         IF #net_avail > 0 AND #net_avail = #ac_prev THEN EXIT FOR
         #ac_prev = #net_avail
     NEXT ac_i
+
+    ' Never ask for more than is waiting: a short read can drop bytes.
+    IF #net_avail < #net_readlen THEN #net_readlen = #net_avail
+    IF #net_readlen = 0 THEN fn_ok = 0 : RETURN
+
+    GOSUB net_read
+    IF fn_ok = 0 OR #net_gotlen = 0 THEN fn_ok = 0 : RETURN
+    FOR #ac_idx = 0 TO #net_gotlen - 1
+        POKE (SC_REPLY + #ac_idx), PEEK(FN_RX + #ac_idx) AND 255
+    NEXT #ac_idx
 END
 
 ' ---------------------------------------------------------------------------

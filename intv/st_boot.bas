@@ -4,14 +4,13 @@
 ' and the error-code print differ in spelling since this program has no
 ' fujicmd.bas of its own -- those wrappers moved into fujinet.bas).
 '
-' Entered with sel_rec already pointing at the chosen record in SC_RECS.
-' Does the C client's mount() steps in order: strip the URL scheme, split
-' host/filename, claim the last host slot, mount it, stage the full path,
-' write the server URL to the appkey the booted game will read, then hand
-' off to MOUNT_IMAGE with its own progress bar. On any failure, falls back
-' to state = ST_LIST rather than main.c's "press RETURN to continue" pause
-' -- there's no keyboard to dismiss a message with, so failures are just
-' shown briefly and the list resumes.
+' Entered with sel_rec on the chosen table in SC_RECS and lb_type its game.
+' Does the C client's mount() steps in order: get the table's two urls, strip
+' the URL scheme, split host/filename, claim the last host slot, mount it,
+' stage the full path, write the server URL to the appkey the booted game will
+' read, then hand off to MOUNT_IMAGE with its own progress bar. On any
+' failure, falls back to state = ST_LIST rather than main.c's "press RETURN to
+' continue" pause: failures are shown briefly and the tables are listed again.
 
     CONST BT_SLASH_NONE = 255
 
@@ -20,29 +19,41 @@
 
 do_boot: PROCEDURE
     GOSUB scr_clear
-    PRINT AT screenpos(0,0) COLOR COL_NORMAL,"MOUNTING"
+    PRINT AT screenpos(0,0) COLOR COL_NORMAL,"RETRIEVING TABLE.."
 
-    #bt_addr = SC_RECS + sel_rec * REC_STRIDE
-
-    ' Sanity, mirroring main.c's mount(): a record with game_type=0 has
-    ' nothing valid to hand off via appkey, so refuse to boot it.
-    IF (PEEK(#bt_addr + REC_GAMETYPE) AND 255) = 0 THEN
-        PRINT AT screenpos(0,11) COLOR COL_ERROR,"INVALID ENTRY       "
+    ' The table's id is read before api_call overwrites the list with the
+    ' urls. do_list fetches the list again if the join fails.
+    GOSUB lb_url_base
+    pn_val = PEEK(SC_RECS + sel_rec * REC_TABLE_SIZE) AND 255 : GOSUB lb_url_part
+    GOSUB lb_url_query
+    #net_readlen = URLS_SIZE
+    GOSUB api_call
+    IF fn_ok = 0 OR #net_gotlen < URLS_SIZE THEN
+        IF #net_err = NET_NOT_FOUND THEN
+            PRINT AT screenpos(0,11) COLOR COL_ERROR,"TABLE IS GONE       "
+        ELSE
+            PRINT AT screenpos(0,11) COLOR COL_ERROR,"LOBBY ERROR "
+            PRINT COLOR COL_VALUE,<>#net_err
+        END IF
         GOSUB boot_pause
         list_shown = 0
         state = ST_LIST
         RETURN
     END IF
+    #bt_addr = SC_REPLY
+
+    GOSUB scr_clear
+    PRINT AT screenpos(0,0) COLOR COL_NORMAL,"MOUNTING"
 
     ' Strip a leading scheme ("tnfs://", "https://", ...) from client_url if
     ' present; assume TNFS otherwise, same as the C client.
-    ls_max = 65 : #fn_src = #bt_addr + REC_CLIENTURL : GOSUB fn_strlen
+    ls_max = 65 : #fn_src = #bt_addr + URL_CLIENT : GOSUB fn_strlen
     bt_i = 0
     WHILE bt_i < fn_len - 2
-        bt_c = PEEK(#bt_addr + REC_CLIENTURL + bt_i) AND 255
+        bt_c = PEEK(#bt_addr + URL_CLIENT + bt_i) AND 255
         IF bt_c = 58 THEN   ' ':'
-            IF (PEEK(#bt_addr + REC_CLIENTURL + bt_i + 1) AND 255) = 47 THEN
-                IF (PEEK(#bt_addr + REC_CLIENTURL + bt_i + 2) AND 255) = 47 THEN
+            IF (PEEK(#bt_addr + URL_CLIENT + bt_i + 1) AND 255) = 47 THEN
+                IF (PEEK(#bt_addr + URL_CLIENT + bt_i + 2) AND 255) = 47 THEN
                     bt_i = bt_i + 3
                     EXIT WHILE
                 END IF
@@ -66,7 +77,7 @@ do_boot: PROCEDURE
     bt_slash = BT_SLASH_NONE
     bt_j = bt_i
     WHILE bt_j < fn_len AND bt_slash = BT_SLASH_NONE
-        IF (PEEK(#bt_addr + REC_CLIENTURL + bt_j) AND 255) = 47 THEN bt_slash = bt_j
+        IF (PEEK(#bt_addr + URL_CLIENT + bt_j) AND 255) = 47 THEN bt_slash = bt_j
         bt_j = bt_j + 1
     WEND
     IF bt_slash = BT_SLASH_NONE THEN
@@ -87,7 +98,7 @@ do_boot: PROCEDURE
     GOSUB fj_read_host_slots
     bt_slot = NUM_HOST_SLOTS - 1
     FOR bt_j = 0 TO bt_slash - bt_i - 1
-        POKE (SC_HOSTS + bt_slot * HOST_NAME_LEN + bt_j), PEEK(#bt_addr + REC_CLIENTURL + bt_i + bt_j) AND 255
+        POKE (SC_HOSTS + bt_slot * HOST_NAME_LEN + bt_j), PEEK(#bt_addr + URL_CLIENT + bt_i + bt_j) AND 255
     NEXT bt_j
     POKE (SC_HOSTS + bt_slot * HOST_NAME_LEN + (bt_slash - bt_i)), 0
     GOSUB fj_write_host_slots
@@ -109,21 +120,21 @@ do_boot: PROCEDURE
     ' SC_BOOTPATH = filename, starting at the '/' found above.
     fn_len = fn_len - bt_slash
     FOR bt_j = 0 TO fn_len - 1
-        POKE (SC_BOOTPATH + bt_j), PEEK(#bt_addr + REC_CLIENTURL + bt_slash + bt_j) AND 255
+        POKE (SC_BOOTPATH + bt_j), PEEK(#bt_addr + URL_CLIENT + bt_slash + bt_j) AND 255
     NEXT bt_j
     POKE (SC_BOOTPATH + fn_len), 0
 
     ' Write the server URL to appkey key_id = game_type -- the whole point
     ' of the handoff: the booted game reads this to know which server to
     ' connect to. Creator/app match the shared username slot (1/1); the
-    ' key_id is per-game, taken straight off the wire record.
+    ' key_id is the game type.
     ak_creator_lo = 1 : ak_creator_hi = 0 : ak_app = 1
-    ak_key = PEEK(#bt_addr + REC_GAMETYPE) AND 255
+    ak_key = lb_type
     ak_mode = 1
     GOSUB appkey_open
     IF fn_ok THEN
-        ls_max = 65 : #fn_src = #bt_addr + REC_SERVERURL : GOSUB fn_strlen
-        #fn_src = #bt_addr + REC_SERVERURL
+        ls_max = 65 : #fn_src = #bt_addr + URL_SERVER : GOSUB fn_strlen
+        #fn_src = #bt_addr + URL_SERVER
         GOSUB appkey_write
         GOSUB appkey_close
     END IF

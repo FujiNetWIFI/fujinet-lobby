@@ -1,70 +1,95 @@
 ' input.bas -- edge-detected controller input, shared by every screen.
 '
-' Uses the unqualified CONT.* pseudo-variables, which OR together both
-' controller ports -- this is a single-player utility, so there's no reason
-' to force player 1's jack specifically.
+' Reads the unqualified CONT, which merges both controller ports, and decodes
+' the disc, buttons and keypad from that one byte. A keypad key grounds one row
+' line (bits 5-7) and one column line (bits 0-3), the disc uses bits 0-4, and
+' an action button is two row lines alone. CONT.UP, CONT.B0 and the like test
+' single bits, so to them every keypad press is also a disc press or a button.
 '
 ' in_poll() populates, once per call:
 '   in_disc  - DISC_UP/DOWN/LEFT/RIGHT on a fresh press or an auto-repeat
 '              tick while held; 0 otherwise.
 '   in_btn   - 1 on a fresh action-button press (any of B0/B1/B2); 0 otherwise.
 '   in_key   - the decoded keypad digit/CLEAR/ENTER on a fresh press, or
-'              KEYPAD_NONE (12) if nothing new. CONT.KEY costs 6 extra
-'              8-bit vars per the IntyBASIC manual -- accounted for in the
-'              constants.bas RAM budget comment.
+'              KEYPAD_NONE (12) if nothing new.
 
     CONST IN_REPEAT_DELAY = 18   ' frames held before auto-repeat kicks in (~0.3s)
     CONST IN_REPEAT_RATE  = 6    ' frames between repeats once repeating (~0.1s)
+    CONST IN_CONFIRM      = 3    ' frames a button or key must hold
+
+    CONST CONT_ROWS = $E0        ' bits 5-7: keypad row / button lines
 
     DIM in_disc, in_pdisc, in_rdelay
-    DIM in_braw, in_btn,  in_pbtn
-    DIM in_key,  in_pkey
+    DIM in_btn, in_key
+    DIM in_raw, in_last, in_count   ' the byte now, before, and for how long
+    DIM in_held, in_new, in_idx     ' the last confirmed byte, and what is new
+
+' The twelve keypad bytes, in KEYPAD_* order: 0-9, CLEAR, ENTER.
+in_key_bytes:
+    DATA $48,$81,$41,$21,$82,$42,$22,$84,$44,$24,$88,$28
 
 ' ---------------------------------------------------------------------------
 ' in_poll: call once per frame (after WAIT). Sets in_disc/in_btn/in_key.
 ' ---------------------------------------------------------------------------
 in_poll: PROCEDURE
-    ' --- disc, with auto-repeat while held in one direction ---
-    in_disc = 0
-    IF CONT.UP THEN in_disc = DISC_UP
-    IF CONT.DOWN THEN in_disc = DISC_DOWN
-    IF CONT.LEFT THEN in_disc = DISC_LEFT
-    IF CONT.RIGHT THEN in_disc = DISC_RIGHT
+    in_raw = CONT AND 255
 
+    ' --- disc, with auto-repeat while held; only when no row line is down ---
+    in_disc = 0
+    IF (in_raw AND CONT_ROWS) = 0 THEN
+        IF (in_raw AND DISC_UP) <> 0 THEN in_disc = DISC_UP
+        IF (in_raw AND DISC_DOWN) <> 0 THEN in_disc = DISC_DOWN
+        IF (in_raw AND DISC_LEFT) <> 0 THEN in_disc = DISC_LEFT
+        IF (in_raw AND DISC_RIGHT) <> 0 THEN in_disc = DISC_RIGHT
+    END IF
+
+    ' A diagonal sets two bits, so a thumb near one flips between directions:
+    ' only a press from neutral fires at once, a change waits its repeat.
+    in_idx = in_pdisc
+    in_pdisc = in_disc
     IF in_disc <> 0 THEN
-        IF in_disc <> in_pdisc THEN
+        IF in_idx = 0 THEN
             in_rdelay = IN_REPEAT_DELAY
+        ELSEIF in_rdelay > 0 THEN
+            in_rdelay = in_rdelay - 1
+            in_disc = 0
         ELSE
-            IF in_rdelay > 0 THEN
-                in_rdelay = in_rdelay - 1
-                in_disc = 0
-            ELSE
-                in_rdelay = IN_REPEAT_RATE
-            END IF
+            in_rdelay = IN_REPEAT_RATE
         END IF
     END IF
-    in_pdisc = 0
-    IF CONT.UP THEN in_pdisc = DISC_UP
-    IF CONT.DOWN THEN in_pdisc = DISC_DOWN
-    IF CONT.LEFT THEN in_pdisc = DISC_LEFT
-    IF CONT.RIGHT THEN in_pdisc = DISC_RIGHT
 
-    ' --- action buttons, edge-triggered (no repeat) ---
-    in_braw = 0
-    IF CONT.B0 OR CONT.B1 OR CONT.B2 THEN in_braw = 1
-    IF in_braw <> 0 AND in_pbtn = 0 THEN
-        in_btn = 1
-    ELSE
-        in_btn = 0
-    END IF
-    in_pbtn = in_braw
-
-    ' --- keypad, edge-triggered ---
+    ' --- buttons and keypad, once per press, after IN_CONFIRM equal frames ---
+    in_btn = 0
     in_key = KEYPAD_NONE
-    IF CONT.KEY <> KEYPAD_NONE AND CONT.KEY <> in_pkey THEN
-        in_key = CONT.KEY
+    IF in_raw <> in_last THEN
+        in_last = in_raw
+        in_count = 0
     END IF
-    in_pkey = CONT.KEY
+    IF in_count < IN_CONFIRM THEN in_count = in_count + 1
+    IF in_count < IN_CONFIRM OR in_raw = in_held THEN RETURN
+
+    ' A button is the whole byte: two keys held together can spell its row
+    ' bits, but every key also sets a column bit.
+    IF in_raw = BUTTON_1 OR in_raw = BUTTON_2 OR in_raw = BUTTON_3 THEN
+        IF in_held <> BUTTON_1 AND in_held <> BUTTON_2 AND in_held <> BUTTON_3 THEN in_btn = 1
+    END IF
+
+    ' Rolling off one key onto the next: with the old one still down, only the
+    ' lines it did not have are the new key, and letting it go is no key at
+    ' all. Otherwise the old byte is stale -- no poll runs during a fetch, so
+    ' its release can go unseen -- and the whole byte is new.
+    in_new = in_raw AND in_held
+    IF in_new = in_raw THEN
+        in_new = 0
+    ELSEIF in_new = in_held THEN
+        in_new = in_raw XOR in_held
+    ELSE
+        in_new = in_raw
+    END IF
+    in_held = in_raw
+    FOR in_idx = 0 TO 11
+        IF in_key_bytes(in_idx) = in_new THEN in_key = in_idx
+    NEXT in_idx
 END
 
 ' =============================================================================
