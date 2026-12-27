@@ -103,14 +103,15 @@ scr_video_list: PROCEDURE
 END
 
 ' ---------------------------------------------------------------------------
-' The program's only GRAM card. Intellivision GRAM is 8x8, one byte per row,
-' MSB leftmost.
+' The program's GRAM cards, in GLYPH_* order (constants.bas). Intellivision
+' GRAM is 8x8, one byte per row, MSB leftmost.
 '
-' Every pixel is "on", which is what makes it useful twice over: input.bas
-' parks it behind the character grid's selected cell as a MOB, where it fills
-' the whole card except where the glyph's own foreground pixels win (real
-' inverse video), and st_boot.bas draws it into BACKTAB directly so the
-' progress bar reads as one unbroken run with no gaps between cells.
+' Every pixel of the first is "on", which is what makes it useful twice over:
+' input.bas parks it behind the character grid's selected cell as a MOB, where
+' it fills the whole card except where the glyph's own foreground pixels win
+' (real inverse video), and st_boot.bas draws it into BACKTAB directly so the
+' progress bar reads as one unbroken run with no gaps between cells. The other
+' two are the arrows st_list.bas draws beside the list.
 '
 ' Safe to sit here as raw data: lobby.bas's GOTO lb_boot_start jumps clear of
 ' every INCLUDE, so straight-line execution never falls into it.
@@ -125,12 +126,30 @@ lit_glyphs:
     BITMAP "########"
     BITMAP "########"
 
+    BITMAP "........"
+    BITMAP "...#...."
+    BITMAP "..###..."
+    BITMAP ".#####.."
+    BITMAP "#######."
+    BITMAP "..###..."
+    BITMAP "..###..."
+    BITMAP "........"
+
+    BITMAP "........"
+    BITMAP "..###..."
+    BITMAP "..###..."
+    BITMAP "#######."
+    BITMAP ".#####.."
+    BITMAP "..###..."
+    BITMAP "...#...."
+    BITMAP "........"
+
 ' ---------------------------------------------------------------------------
-' scr_define_glyphs: upload the card to GRAM. Called once from lb_boot_start
+' scr_define_glyphs: upload the cards to GRAM. Called once from lb_boot_start
 ' before anything draws -- until the DEFINE lands, GRAM holds whatever the
 ' EXEC left there. DEFINE takes effect on the NEXT frame, hence the WAIT.
 ' ---------------------------------------------------------------------------
 scr_define_glyphs: PROCEDURE
-    DEFINE GLYPH_BLOCK, 1, lit_glyphs
+    DEFINE GLYPH_BLOCK, 3, lit_glyphs
     WAIT
 END

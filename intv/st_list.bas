@@ -6,8 +6,9 @@
 '   /games                 3-byte header (count, 2 reserved) + 19-byte games
 '   /games/{type}          the same header + 36-byte tables
 '   /games/{type}/{id}     the table's server and client urls, no header
-' The lists take &pagesize=8&page=N. A full page of tables is 291 bytes, so
-' every reply fits the 512-byte mailbox window in one read.
+' The lists take &pagesize=9&offset=N: the 8 entries of a page and one more,
+' which only says that there is a next page. Nine tables are 327 bytes, so every
+' reply fits the 512-byte mailbox window in one read.
 
     DIM list_shown, num_rows, sel_rec
     DIM lb_i, lb_j, lb_row, lb_color, lb_len, lb_old, lb_try
@@ -32,7 +33,7 @@ lit_host: DATA 108,111,98,98,121,46,102,117,106,105,110,101,116,46,111,110,108,1
 lit_games: DATA 47,103,97,109,101,115
 lit_query: DATA 63,98,105,110,61,49,38,112,108,97,116,102,111,114,109,61,105,110,116,118
 lit_pagesize: DATA 38,112,97,103,101,115,105,122,101,61
-lit_page: DATA 38,112,97,103,101,61
+lit_offset: DATA 38,111,102,102,115,101,116,61
 
     CONST LEN_N_HTTPS  = 10
     CONST LEN_QA       = 2
@@ -40,7 +41,7 @@ lit_page: DATA 38,112,97,103,101,61
     CONST LEN_GAMES    = 6
     CONST LEN_QUERY    = 20
     CONST LEN_PAGESIZE = 10
-    CONST LEN_PAGE     = 6
+    CONST LEN_OFFSET   = 8
 
 ' Screen text for scr_puts, NUL-terminated ASCII: DATA "TEXT" would store
 ' card numbers instead.
@@ -82,9 +83,9 @@ lb_url_list: PROCEDURE
     GOSUB lb_url_base
     GOSUB lb_url_query
     #fn_src = VARPTR lit_pagesize(0) : fn_len = LEN_PAGESIZE : GOSUB fn_putstr
-    pn_val = ENTRIES_PER_PAGE : GOSUB fn_putnum
-    #fn_src = VARPTR lit_page(0) : fn_len = LEN_PAGE : GOSUB fn_putstr
-    pn_val = lb_page : GOSUB fn_putnum
+    pn_val = FETCH_ENTRIES : GOSUB fn_putnum
+    #fn_src = VARPTR lit_offset(0) : fn_len = LEN_OFFSET : GOSUB fn_putstr
+    pn_val = lb_page * ENTRIES_PER_PAGE : GOSUB fn_putnum
 END
 
 ' ---------------------------------------------------------------------------
@@ -199,10 +200,11 @@ lb_close_game: PROCEDURE
 END
 
 ' ---------------------------------------------------------------------------
-' lb_fetch_page: read the current page into SC_RECS and set num_rows. A
-' failure is retried once from page 0: the page may be past the end of a list
-' that has shrunk, which the server answers with a 404. After two failures
-' num_rows is 0 and #net_err says why (NET_NOT_FOUND = the list is empty).
+' lb_fetch_page: read the current page into SC_RECS, set num_rows, and set
+' lb_more if there is a page after it. A failure is retried once from page 0:
+' the page may be past the end of a list that has shrunk, which the server
+' answers with a 404. After two failures num_rows is 0 and #net_err says why
+' (NET_NOT_FOUND = the list is empty).
 ' ---------------------------------------------------------------------------
 lb_fetch_page: PROCEDURE
     ' The old list stays up while the new one loads. Its command row starts
@@ -223,19 +225,22 @@ lb_fetch_page: PROCEDURE
     num_rows = 0
     FOR lb_try = 0 TO 1
         GOSUB lb_url_list
-        #net_readlen = ENTRIES_PER_PAGE * lb_size + 3
+        #net_readlen = FETCH_ENTRIES * lb_size + 3
         GOSUB api_call
         IF fn_ok = 1 THEN
             num_rows = PEEK(SC_REPLY) AND 255
             #lb_need = num_rows * lb_size + 3
-            IF num_rows > ENTRIES_PER_PAGE OR #net_gotlen < #lb_need THEN num_rows = 0
+            IF num_rows > FETCH_ENTRIES OR #net_gotlen < #lb_need THEN num_rows = 0
         END IF
         IF num_rows > 0 THEN EXIT FOR
         lb_page = 0
     NEXT lb_try
 
     lb_more = 0
-    IF num_rows = ENTRIES_PER_PAGE THEN lb_more = 1
+    IF num_rows > ENTRIES_PER_PAGE THEN
+        num_rows = ENTRIES_PER_PAGE
+        IF lb_page < LAST_PAGE THEN lb_more = 1
+    END IF
     IF sel_rec >= num_rows THEN sel_rec = 0
 END
 
@@ -246,7 +251,8 @@ END
 '   rows 2-9   the entries, columns 1-19
 '   row 10     never drawn on: the colour stack's spacer (lb_apply_stack)
 '   row 11     the keys
-' Column 0 of the entries is a dark green gutter, selected or not.
+' Column 0 of the entries is a dark green gutter, selected or not. An arrow on
+' its first row says there is a page before this one, on its last a page after.
 ' ---------------------------------------------------------------------------
 lb_render_list: PROCEDURE
     GOSUB scr_clear
@@ -284,6 +290,11 @@ lb_render_list: PROCEDURE
         sc_active = 0 : sc_idle = 0
         GOSUB lb_aim_scroll
     END IF
+
+    ' lb_bar_set and lb_bar_clr only touch bit 13 here, so the arrows stay put
+    ' as the bar moves past them.
+    IF lb_page > 0 THEN #BACKTAB(screenpos(0, LIST_START_ROW)) = GLYPH_UP * 8 + GRAM_SELECT + COL_HILIGHT
+    IF lb_more = 1 THEN #BACKTAB(screenpos(0, LIST_END_ROW)) = GLYPH_DOWN * 8 + GRAM_SELECT + COL_HILIGHT
 
     ' The keys in yellow, what they do in white. PRINT keeps its cursor
     ' across statements, so only the first one needs an AT.
