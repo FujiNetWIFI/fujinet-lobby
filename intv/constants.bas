@@ -38,15 +38,18 @@
     ' -------------------------------------------------------------------
     ' GRAM cards and MOB (sprite) register bits.
     ' -------------------------------------------------------------------
-    ' GLYPH_BLOCK is the program's only GRAM card, and it is shared: input.bas
-    ' parks it behind the character grid's selected cell as an inverse-video MOB,
-    ' and st_boot.bas draws it straight into BACKTAB for the boot progress bar.
-    ' Its bitmap and its DEFINE live in screen.bas, but the CONSTs have to be
+    ' GLYPH_BLOCK is shared: input.bas parks it behind the character grid's
+    ' selected cell as an inverse-video MOB, and st_boot.bas draws it straight
+    ' into BACKTAB for the boot progress bar.
+    ' GLYPH_UP and GLYPH_DOWN are the list's "more this way" arrows (st_list.bas).
+    ' The bitmaps and the DEFINE live in screen.bas, but the CONSTs have to be
     ' here: constants.bas is INCLUDEd first and input.bas fifth, and IntyBASIC
     ' silently treats a not-yet-declared CONST as an unassigned variable reading
     ' 0, with no diagnostic (fujinet-config/intv/csbar.bas:31-35 learned this the
     ' hard way).
     CONST GLYPH_BLOCK   = 0
+    CONST GLYPH_UP      = 1
+    CONST GLYPH_DOWN    = 2
     CONST GRAM_SELECT   = $0800   ' bit 11: take the card from GRAM, not GROM
 
     ' *** SPR_BEHIND is bit 13 of the ATTRIBUTE register and means PRIORITY. ***
@@ -149,8 +152,11 @@
     ' selection bar needs a non-empty dark green run beneath it (st_list.bas's
     ' lb_apply_stack).
     CONST ENTRIES_PER_PAGE = 8
+    CONST FETCH_ENTRIES    = 9    ' one more, never drawn: is there a next page?
+    CONST LAST_PAGE        = 31   ' its offset, 248, is the last to fit 8 bits
     CONST HEADING_ROW      = 1
     CONST LIST_START_ROW   = 2
+    CONST LIST_END_ROW     = 9
     CONST LIST_SPACER_ROW  = 10
     CONST LEGEND_ROW       = 11
 
@@ -163,7 +169,7 @@
     ' -------------------------------------------------------------------
     ' Scratch RAM ($8000-$9BFF) -- ours, outside the mailbox proper ($9C00+).
     ' -------------------------------------------------------------------
-    CONST SC_REPLY      = $8000 '  291  the last network reply (api_call)
+    CONST SC_REPLY      = $8000 '  327  the last network reply (api_call)
     CONST SC_RECS       = $8003 '       its records, after the 3-byte header
     CONST SC_NAME       = $8700 '    9  username, NUL-terminated
     CONST SC_EDIT       = $8710 '   16  grid-entry accumulator / numeral scratch
