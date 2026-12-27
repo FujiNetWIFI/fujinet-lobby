@@ -6,12 +6,10 @@
 '
 ' *** RAM BUDGET RULE (relaxed from fujinet-config's) ***
 ' Unlike fujinet-config's directory browser -- which draws straight out of
-' the mailbox RX window because nothing is cached -- this client fetches a
-' whole page of lobby records up front (see fujinet.bas's chunked net_read
-' loop) and caches it in cart RAM at SC_RECS. Rendering and mounting both
-' read from SC_RECS, not FN_RX. IntyBASIC's 228 8-bit / 47 16-bit scratchpad
-' vars are still off-limits for anything list-shaped -- only SC_* cart RAM
-' holds tabular data.
+' the mailbox RX window because nothing is cached -- this client copies each
+' reply into cart RAM at SC_REPLY, since the next transaction overwrites the
+' window. IntyBASIC's 228 8-bit / 47 16-bit scratchpad vars are still
+' off-limits for anything list-shaped -- only SC_* cart RAM holds tabular data.
 
     CONST BACKTAB_ADDR       = $0200   ' Start of the BACKtab in RAM.
     CONST SCREEN_ROWS        = 12
@@ -129,30 +127,30 @@
     CONST GRID_MOB_Y0     = 8
 
     ' -------------------------------------------------------------------
-    ' Wire record layout (server/model.go's GameServerMin.appendAsBinary),
-    ' 189 bytes/record after a 3-byte header (count, 2 reserved).
+    ' Wire record layouts (server/model.go). Lists have a 3-byte header
+    ' (count, 2 reserved); the urls of a table have none.
     ' -------------------------------------------------------------------
-    CONST REC_GAMETYPE    = 0    '   1  appkey key_id for the URL handoff
-    CONST REC_GAME        = 1    '  17  group header text
-    CONST REC_SERVER      = 18   '  33  the selectable room row
-    CONST REC_SERVERURL   = 51   '  65  written to appkey[game_type]
-    CONST REC_CLIENTURL   = 116  '  65  TNFS host+path to mount
-    CONST REC_REGION      = 181  '   3  unused
-    CONST REC_ONLINE      = 184  '   1  unused
-    CONST REC_PLAYERS     = 185  '   1
-    CONST REC_MAXPLAYERS  = 186  '   1
-    CONST REC_PINGAGE     = 187  '   2  unused
-    CONST REC_STRIDE      = 189
+    CONST REC_NAME          = 1    '  a game's or table's name, after its id
+    ' /games: appkey, name (16+NUL), players online
+    CONST REC_GAME_PLAYERS  = 18
+    CONST REC_GAME_SIZE     = 19
+    CONST GAME_NAME_LEN     = 17
+    ' /games/{type}: server id, name (32+NUL), seats, players
+    CONST REC_TABLE_MAX     = 34
+    CONST REC_TABLE_PLAYERS = 35
+    CONST REC_TABLE_SIZE    = 36
+    CONST TABLE_NAME_LEN    = 33
+    ' /games/{type}/{id}: server url (64+NUL), client url (64+NUL)
+    CONST URL_SERVER        = 0    '  written to appkey[game type]
+    CONST URL_CLIENT        = 65   '  TNFS host+path to mount
+    CONST URLS_SIZE         = 130
 
-    ' LIST_LAST_ROW is 9, not 10, because of the colour stack: the tan
-    ' selection bar needs a non-empty dark green run beneath it, so row 10
-    ' is a permanent blank spacer (see st_list.bas's lb_apply_stack). Costs
-    ' at most one room per page; lb_render_list already truncates num_rows
-    ' in place and lb_full is latched off the server's reply, so paging is
-    ' unaffected.
-    CONST ENTRIES_PER_PAGE = 9
-    CONST LIST_START_ROW   = 1
-    CONST LIST_LAST_ROW    = 9
+    ' Row 10 is a permanent blank spacer because of the colour stack: the tan
+    ' selection bar needs a non-empty dark green run beneath it (st_list.bas's
+    ' lb_apply_stack).
+    CONST ENTRIES_PER_PAGE = 8
+    CONST HEADING_ROW      = 1
+    CONST LIST_START_ROW   = 2
     CONST LIST_SPACER_ROW  = 10
     CONST LEGEND_ROW       = 11
 
@@ -165,13 +163,12 @@
     ' -------------------------------------------------------------------
     ' Scratch RAM ($8000-$9BFF) -- ours, outside the mailbox proper ($9C00+).
     ' -------------------------------------------------------------------
-    CONST SC_RECS      = $8000  ' 1701  9 x 189 verbatim wire records
+    CONST SC_REPLY      = $8000 '  291  the last network reply (api_call)
+    CONST SC_RECS       = $8003 '       its records, after the 3-byte header
     CONST SC_NAME       = $8700 '    9  username, NUL-terminated
     CONST SC_EDIT       = $8710 '   16  grid-entry accumulator / numeral scratch
+    CONST SC_GAME       = $8720 '   17  name of the game whose tables are listed
     CONST SC_HOSTS      = $8800 '  256  8 x 32, verbatim READ_HOST_SLOTS mirror
     CONST SC_BOOTPATH   = $8900 '  256  full path for SET_DEVICE_FULLPATH
-    CONST SC_PSTK       = $8A00 '   20  page-start offset stack, 10 x 2 LE
-    CONST SC_EROW       = $8A20 '    9  per-record screen row it was drawn on
-    CONST SC_ENTRY      = $8A30 '  128  selected room name, bounce-scroll source
-    CONST SC_PREVGAME   = $8AB0 '   17  previous record's game, lb_count_pages
-    ' $8AC1-$9BFF free
+    CONST SC_ENTRY      = $8A30 '  128  selected entry's name, bounce-scroll source
+    ' $8AB0-$9BFF free

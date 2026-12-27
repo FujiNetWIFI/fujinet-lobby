@@ -1,4 +1,4 @@
-' scroll.bas -- bounce-scroll a long room name in place on its highlighted
+' scroll.bas -- bounce-scroll a long name in place on its highlighted
 ' row. Ported from fujinet-config/intv/scroll.bas (itself from
 ' fujinet-config's src/coco/scroll.c). Text lives in SC_ENTRY and is PEEKed
 ' in place -- nothing is ever held in an IntyBASIC string.
@@ -7,12 +7,8 @@
 ' and GOSUB scroll_step once per frame while a row is selected; GOSUB
 ' scroll_reset (with sc_row/sc_col/sc_max/sc_color describing the row being
 ' LEFT) whenever the cursor moves off it. Assumes st_list.bas provides
-' `lb_load_roomname`, which copies the selected record's `server` field (up
-' to 128 bytes, bypassing the 14-column row truncation) out of the already-
-' cached SC_RECS page into SC_ENTRY and sets sc_len -- no mailbox round trip
-' needed, unlike config's directory browser (where the equivalent hook,
-' sf_get_long_filename, re-fetches from the FujiNet device because nothing
-' is cached there).
+' `lb_load_name`, which copies the selected entry's name out of the already
+' cached SC_RECS page into SC_ENTRY and sets sc_len.
 
     CONST SCROLL_TICKS = 6      ' frames per character step (~10 chars/sec)
     CONST SCROLL_HOLD  = 30     ' frames paused at each end
@@ -41,7 +37,7 @@ scroll_draw: PROCEDURE
         ' keeps every write atomic, so the bit is never observably absent.
         ' This module only ever draws the selected row, so the bit always
         ' belongs here; the one call on a row being LEFT comes from
-        ' scroll_reset, and lb_move_up/lb_move_down clear it immediately after.
+        ' scroll_reset, and lb_move_to clears it immediately after.
         IF s_i = 0 THEN #s_val = #s_val + CS_ADVANCE
         #BACKTAB(sc_row * SCREEN_COLS + sc_col + s_i) = #s_val
     NEXT s_i
@@ -57,7 +53,7 @@ scroll_step: PROCEDURE
     IF sc_active = 0 THEN
         sc_idle = sc_idle + 1
         IF sc_idle < IDLE_FRAMES THEN RETURN
-        GOSUB lb_load_roomname
+        GOSUB lb_load_name
         sc_active = 1 : sc_off = 0 : sc_dir = 0 : sc_tick = 0 : sc_hold = SCROLL_HOLD
         RETURN
     END IF

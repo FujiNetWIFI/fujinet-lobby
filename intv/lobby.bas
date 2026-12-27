@@ -1,7 +1,7 @@
 ' lobby.bas -- FujiNet Game Lobby for Intellivision, entry point + state
-' machine. Fetches the same binary server list the C clients (Atari/
-' Apple2/C64/CoCo/MS-DOS) use from lobby.fujinet.online, lets the player
-' pick a room with the disc + an action button, and mounts+boots the
+' machine. Like the C clients (Atari/Apple2/C64/CoCo/MS-DOS), it lists the
+' games on lobby.fujinet.online, then the tables of the one picked with the
+' disc + an action button, and mounts+boots the
 ' chosen game's client ROM via the same FujiNet mailbox transport
 ' fujinet-config/intv uses.
 '
