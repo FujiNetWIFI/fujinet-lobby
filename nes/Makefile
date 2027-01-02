@@ -3,9 +3,9 @@
 # Standalone, like ../coleco/ and ../intv/ -- not wired into the MekkoGX
 # framework under ../clients/. A 32K NROM client with 8K CHR-ROM (font.txt
 # via tools/mkfont.py) and the cartridge's 8K WRAM at $6000, built with cc65's
-# `nes` target and fujinet-lib-experimental's `nes` target (the mailbox
-# transport, the FujiNet linker config and the claim stamp) -- the same rig
-# as fujinet-config nes/.
+# `nes` target and fujinet-lib's `nes` target (the mailbox transport).
+# nes-fujinet.cfg (the FujiNet linker config) and tools/nes-romstamp.py (the
+# claim stamp) are fujinet-lib's own, from its testing/console/.
 #
 #   make            build/lobby.nes (stamped, RMW-checked)
 #   make install    copy it into the pico bring-up tree, where its run.sh
@@ -16,25 +16,25 @@
 #   make clean
 #
 # Environment overrides:
-#   FNLIB      fujinet-lib-experimental       (default ~/Workspace/fujinet-lib-experimental)
+#   FNLIB      a fujinet-lib checkout, v5.1.1 or later (default ~/Workspace/fujinet-lib)
 #   PICO_NES   the cartridge bring-up tree    (default ~/Workspace/fn-nes/pico/nes)
 #   LOBBY_URL  endpoint override for testing, e.g.
 #              make LOBBY_URL='N:http://127.0.0.1:8080/games'
 #   QA_URL     the same for the QA lobby
 
-FNLIB    ?= $(HOME)/Workspace/fujinet-lib-experimental
+FNLIB    ?= $(HOME)/Workspace/fujinet-lib
 PICO_NES ?= $(HOME)/Workspace/fn-nes/pico/nes
 
 APP   = lobby.c st_name.c st_list.c st_boot.c fujiraw.c netraw.c
-PLAT  = fujidisp.c fujiin.c fujiedit.c sfx.c
+PLAT  = fujidisp.c fujiin.c fujikbd.c fujiedit.c sfx.c
 SRCS  = $(APP) $(PLAT)
 ASRCS = disp_pal.s
 OBJS  = $(patsubst %.c,build/%.o,$(SRCS)) $(patsubst %.s,build/%.o,$(ASRCS)) \
         build/font.o
 
 FNLIB_LIB = $(FNLIB)/r2r/nes/fujinet.nes.lib
-NES_CFG   = $(FNLIB)/makefiles/nes-fujinet.cfg
-ROMSTAMP  = $(FNLIB)/makefiles/nes-romstamp.py
+NES_CFG   = nes-fujinet.cfg
+ROMSTAMP  = tools/nes-romstamp.py
 CHECKROM  = $(PICO_NES)/tools/checkrom.py
 
 CFLAGS  = -t nes -O --cpu 6502 -DBUILD_NES -I. -Ibuild \
@@ -86,7 +86,7 @@ build:
 # instructions, which would land on the mailbox as spurious events. The
 # stamp's check is a port of the cartridge's own checkrom.py, which runs too
 # when the bring-up tree is here to supply it (CI has only the lib).
-build/lobby.nes: $(OBJS) $(FNLIB_LIB) | build
+build/lobby.nes: $(OBJS) $(FNLIB_LIB) $(NES_CFG) | build
 	cl65 $(LDFLAGS) -o $@ $(OBJS) $(FNLIB_LIB)
 	python3 $(ROMSTAMP) --stamp --map build/lobby.map $@
 	if [ -f $(CHECKROM) ]; then \

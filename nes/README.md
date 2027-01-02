@@ -8,7 +8,7 @@ the game its server URL through `appkey[game_type]`. The flow and the
 `/games` requests are those of `../clients/src/main.c`.
 
 It is a 32K NROM image with 8K CHR-ROM and uses the cartridge's 8K of WRAM. It
-is built with cc65 and `fujinet-lib-experimental`'s `nes` target.
+is built with cc65 and `fujinet-lib`'s `nes` target.
 
 ## Look
 
@@ -67,7 +67,7 @@ make shot PRESS="12:Down 13:A" AT=20   headless capture: screen text + PNG
 
 | Variable | Default | Use |
 |---|---|---|
-| `FNLIB` | `~/Workspace/fujinet-lib-experimental` | Must be on branch `add-nes`. |
+| `FNLIB` | `~/Workspace/fujinet-lib` | A checkout, v5.1.1 or later: the client uses headers the release zips leave out. |
 | `PICO_NES` | `~/Workspace/fn-nes/pico/nes` | Optional. Supplies `checkrom.py`, `run.sh` and the MAME device. |
 
 ## Testing against a live FujiNet

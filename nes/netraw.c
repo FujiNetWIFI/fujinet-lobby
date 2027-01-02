@@ -1,7 +1,7 @@
 /* netraw.c -- see netraw.h. The transaction shapes mirror intv/fujinet.bas
  * byte-for-byte (STATUS with two zero 8-bit params, READ with one 16-bit
- * length param), as ../coleco/netraw.c does. The one NES addition is the
- * wider fn_commit() wait around OPEN and CLOSE (constants.h's NET_TIMEOUT).
+ * length param), as ../coleco/netraw.c does. fn_commit() outlasts the 90 s
+ * the cartridge gives an OPEN or a CLOSE.
  */
 
 #include <fujinet-network.h>
@@ -26,19 +26,6 @@ static void tx_dec(unsigned int value)
         }
     }
     fn_tx((unsigned char)('0' + (unsigned char)(value % 10u)));
-}
-
-/* A slow transaction: let the cartridge's 90 s budget be the one that runs
- * out, then put the ordinary wait back. */
-static bool finish_slow(void)
-{
-    unsigned char saved = fn_default_timeout;
-    bool finished;
-
-    fn_default_timeout = NET_TIMEOUT;
-    finished = fnraw_finish();
-    fn_default_timeout = saved;
-    return finished;
 }
 
 bool netraw_fault;
@@ -109,7 +96,7 @@ bool netraw_lobby_open(unsigned char what, unsigned int offset)
         fnraw_tx_str("&offset=");
         tx_dec(offset);
     }
-    if (!finish_slow()) {
+    if (!fnraw_finish()) {
         netraw_err = FN_ERRCODE != FN_OK ? FN_ERRCODE : FN_REPLYCMD;
         netraw_fault = true;
         return false;
@@ -145,5 +132,5 @@ unsigned int netraw_read(unsigned int want)
 void netraw_close(void)
 {
     fnraw_begin(FUJI_DEVICEID_NETWORK, NETCMD_CLOSE);
-    finish_slow();
+    fnraw_finish();
 }

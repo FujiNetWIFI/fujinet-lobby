@@ -223,8 +223,8 @@ jobs:
           name: astrocade
           path: astrocade/build/lobby.bin
 
-  # The NES client links fujinet-lib-experimental's nes target, which the
-  # container does not carry; build it from the branch the client tracks.
+  # The NES client uses fujinet-lib's bus/nes headers, which its release zips
+  # leave out, so build the library from source.
   nes:
     name: extra (nes)
     runs-on: ubuntu-latest
@@ -237,8 +237,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Fetch fujinet-lib-experimental
-        run: git clone --depth 1 --branch add-nes https://github.com/tschak909/fujinet-lib-experimental.git "$RUNNER_TEMP/fnlib"
+      - name: Fetch fujinet-lib
+        run: git clone --depth 1 --branch v5.1.1 https://github.com/FujiNetWIFI/fujinet-lib.git "$RUNNER_TEMP/fnlib"
 
       - name: Build
         working-directory: nes

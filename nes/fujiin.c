@@ -5,9 +5,8 @@
 #include <nes.h>
 #include <time.h>
 
-#include <fujinet-nes.h>
-
 #include "fujiin.h"
+#include "fujikbd.h"
 #include "sfx.h"
 
 #define REPEAT_FIRST 20     /* frames before a held direction repeats */

@@ -113,12 +113,6 @@ enum {
 #define DEVICE_SLOT   0
 #define MODE_READ     1
 
-/* fn_commit()'s wait, in seconds, around the network device's OPEN and
- * CLOSE: the cartridge gives those 90 s (an HTTPS round trip from a cold
- * ESP32 can be slow), so ours must outlast it for the cart's own timeout to
- * be the one that surfaces. */
-#define NET_TIMEOUT   95
-
 /* The normal and QA lobbies. Overridable for testing -- LOBBY_URL= and QA_URL=
  * on make's command line land here through the generated build/lobby_url.h. */
 #include "lobby_url.h"
