@@ -22,14 +22,14 @@ jobs:
     continue-on-error: true
 
     container:
-      image: fozztexx/defoogi:1.4.7
+      image: fozztexx/defoogi:1.4.9
 
     steps:
       - uses: actions/checkout@v4
 
       - name: Build
         working-directory: ${{ matrix.target }}
-        run: make
+        run: make LIBDIR=/usr/local/share/intybasic/
 
   # The ColecoVision lobby: Z80 assembly, zmac, which defoogi has since 1.4.9.
   coleco:
