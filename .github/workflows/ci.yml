@@ -223,3 +223,30 @@ jobs:
         with:
           name: astrocade
           path: astrocade/build/lobby.bin
+
+  # The NES client uses fujinet-lib's bus/nes headers, which its release zips
+  # leave out, so build the library from source.
+  nes:
+    name: extra (nes)
+    runs-on: ubuntu-latest
+
+    continue-on-error: true
+
+    container:
+      image: fozztexx/defoogi:1.4.7
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch fujinet-lib
+        run: git clone --depth 1 --branch v5.1.1 https://github.com/FujiNetWIFI/fujinet-lib.git "$RUNNER_TEMP/fnlib"
+
+      - name: Build
+        working-directory: nes
+        run: make FNLIB="$RUNNER_TEMP/fnlib"
+
+      - name: Upload artifact for nes
+        uses: actions/upload-artifact@v4
+        with:
+          name: nes
+          path: nes/build/lobby.nes
