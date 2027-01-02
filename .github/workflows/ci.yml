@@ -20,7 +20,6 @@ jobs:
           - apple2
           - atari
           - atari5200
-          - atari7800
           - c64
           - coco
           - model2
@@ -250,3 +249,29 @@ jobs:
         with:
           name: nes
           path: nes/build/lobby.nes
+
+  # The Atari 7800 client: its Makefile clones the library's atari7800 target
+  # at a pinned commit.
+  atari7800:
+    name: extra (atari7800)
+    runs-on: ubuntu-latest
+
+    continue-on-error: true
+
+    container:
+      image: fozztexx/defoogi:1.4.7
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        working-directory: atari7800
+        run: make
+
+      - name: Upload artifact for atari7800
+        uses: actions/upload-artifact@v4
+        with:
+          name: atari7800
+          path: |
+            atari7800/build/lobby.a78
+            atari7800/build/lobby.bin
