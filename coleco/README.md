@@ -1,104 +1,103 @@
 # FujiNet Game Lobby for the ColecoVision
 
-A standalone C port of the Lobby client, in the shape of `../intv/`: it
-mirrors `../clients/src/main.c`'s flow without sharing its code, because the
-shared client is conio-based and buffers a whole page of server records
-(~4.9KB of statics) on a machine with **1K of RAM**. The platform playbook —
-build flags, video, input, on-screen keyboard, and the RAM discipline — comes
-from `fujinet-config/coleco/`, whose `st_lobby.c` boots this very image from
-`ec.tnfs.io:/coleco/lobby.rom`.
+A standalone client for the FujiNet Game Lobby: a 32K Z80 assembly program that
+fujinet-config's ColecoVision CONFIG boots from `ec.tnfs.io:/coleco/lobby.rom`. It lists the
+lobby's games for platform `coleco`, then the chosen game's tables, and boots the chosen
+table's game client through the FujiNet cartridge. The flow and the `/games` requests are
+those of `../clients/src/main.c` and `../nes`.
 
-What it does, in intv parity (`?bin=1`): resolve the shared username (appkey
-creator=1/app=1/key=0, editable on the on-screen keyboard), show the lobby's
-server list grouped by game with keypad/stick paging, and on fire mount the
-chosen room's game client over TNFS, write the room's server URL to
-appkey[game_type] for the booted game to read, and take the cartridge ROM
-swap.
+The look is CONFIG's: windows with rounded frames, a blinking pointer, a COMMAND menu, a
+progress window, long names that scroll, and the same sounds.
+
+```
++- FUJINET LOBBY ------ THOMC -+    +- 5 Card Stud -------- THOMC -+
+|5 Card Stud                  7|    |High Rollers               5/6|
+|                              |    |                              |
+>Battleship                   1|    >Bot Table 1                2/8|
+|                              |    |                              |
+|Fujitzee                     0v    |                              |
++------------------------------+    +------------------------------+
++------------------------------+    +------------------------------+
+|SELECT A GAME.                |    |SELECT A TABLE.               |
+|L OPEN  R NAME  <> PAGE  *MENU|    |L JOIN  R BACK  <> PAGE  *MENU|
++------------------------------+    +------------------------------+
+```
+
+The numbers are the players online, and for a table its seats too. An arrow in the right edge
+means there are more entries above or below.
+
+## Controls
+
+| | Games | Tables |
+|---|---|---|
+| stick up, down | move the pointer, crossing pages | the same |
+| stick left, right | page back, forward | the same |
+| left button | list the game's tables | join the table |
+| right button | edit your name | back to the games |
+| `*` | menu: reload, change name, QA or main lobby | the same |
+| `1`-`8` | open that row | join that row |
+| `9` | edit your name | the same |
+| `0` | switch between the main and QA lobbies | the same |
+| `#` | reload | the same |
+
+On the keyboard the right button rubs out, `*` or `#` ends, and ESC cancels.
 
 ## Layout
 
-| Layer | Files |
+CONFIG's `coleco/` in fujinet-config is the home of these; fix them there and copy them here:
+
+| file | changed here |
 |---|---|
-| App / state machine | `lobby.c`, `state.h`, `constants.h`, `st_name.c`, `st_list.c`, `st_boot.c` |
-| Platform layer (synced copies; canonical home is fujinet-config/coleco) | `fujidisp.c/h`, `fujiin.c/h`, `fujiedit.c/h`, `fujisnd.c/h`, `fujisplash.c/h` + `fujisplash_data.c` |
-| Transport shims | `fujiraw.c/h` (streamed Fuji-device transactions, raw appkeys), `netraw.c/h` (network device, reply left in the window) |
-| Build guard | `bsscheck.py` |
+| `vdp.inc` `sound.inc` `sfx.inc` `splash.inc` `logo.inc` `mailbox.inc` `tools/checkrom.py` | nothing |
+| `disp.inc` `font.txt` `tools/mkfont.py` | the two arrow tiles, `u8_str` |
+| `input.inc` | a longer settle after each strobe, and it rests on the stick |
+| `edit.inc` | a comment |
+| `boot.inc` | no booting from the file browser |
+| `fujicmd.inc` | only what the lobby uses, and the appkeys |
+| `emu/drive.lua` | the arrows |
 
-`netraw.c` is the one genuinely new piece: fujinet-lib's own network path
-copies every read into a caller buffer, so the lobby issues the network
-transactions raw (the same byte shapes as `../intv/fujinet.bas`) and reads
-each 189-byte record **in place** in the cartridge's reply window at `$F800`,
-painting it straight to VRAM before the next read repaints the window.
-Nothing is cached: paging advances by rows actually drawn, the selection bar
-is a VRAM read-back (`disp_row_invert`), and booting re-fetches the chosen
-record by server-side offset (`pagesize=1&offset=N`) before making its three
-bounded copies (game_type, server URL, client URL).
+These are the lobby's own:
 
-## RAM
-
-`CRT_ORG_BSS=0x702C`, `REGISTER_SP=0x73B8`: 908 bytes for statics plus stack.
-This build's statics end at `$72BD` (651 bytes), leaving ~250 bytes of stack;
-`bsscheck.py` fails the build if statics ever pass `$72E0`. The rules that
-keep it that way are at the top of `constants.h`.
-
-## Building
-
-Needs z88dk, [os7lib](https://github.com/tschak909/os7lib), and
-fujinet-lib-experimental's `coleco` target (built automatically). No
-container; the ADAM subtype's defoogi rig is not needed for plain `+coleco`.
-
-    make            # build/lobby.rom -- stamped, exactly 32768 bytes
-    make install    # copy into $(PICO_COLECO)/build/lobby.bin
-    make clean
-
-Env overrides: `Z88DK`, `OS7LIB`, `FNLIB`, `PICO_COLECO` (defaults under
-`~/Workspace`), and `LOBBY_URL` to point the build at another lobby server —
-it rides a generated `build/lobby_url.h`, because zcc strips the quotes off a
-`-D` string. A plain `make` reverts to production.
-
-## Testing
-
-`./run.sh` builds, installs into the pico bring-up tree, and defers to that
-tree's MAME harness (patched MAME + a fujinet-pc BoIP listener on
-`127.0.0.1:9995`):
-
-    ./run.sh                                    # windowed
-    SCREEN_AT=12 ./run.sh --headless "FUJINET LOBBY"
-    DRIVE_SCRIPT="wait,wait,wait,wait,k3,wait" DRIVE_EXPECT="2/2" ./run.sh --drive
-
-For a seeded lobby, run `../server/` locally (`make` in that directory,
-listens on :8080), POST rooms whose `clients` carry
-`{"platform":"coleco","url":"tnfs://host/path.rom"}` — the client url must
-parse as a URI, so it needs its `tnfs://` scheme — and build with
-`LOBBY_URL='N:http://127.0.0.1:8080/view'`. A room whose client url points at
-the fujinet-pc's own SD (`tnfs://SD/game.rom`) boots without any TNFS server.
-
-Verified end to end in that rig: name resolve/edit round trip (appkey
-checked on disk), page forward/back including the up/down page-crossings,
-group re-heading across pages, the page counter's full-list walk, and a
-complete boot — record re-fetch, host-slot claim, appkey[game_type] handoff,
-MOUNT_IMAGE progress, ROM swap into a real game image.
-
-## Keys
-
-| Key | Action |
+| file | purpose |
 |---|---|
-| stick up/down | move the bar (crosses pages at the ends) |
-| stick left/right, keypad 2/3 | page back / forward |
-| fire | boot the selected room's game client |
-| keypad 1 | edit the username |
-| keypad 9 | refresh (re-walks the page count at page 1) |
+| `lobby.asm` | header, start, the RAM map, shared helpers, the COMMAND menu |
+| `list.inc` | the games and the tables: paging, the name scroll, the event loop |
+| `net.inc` | requests to the lobby over the network device |
+| `name.inc` | the player's name, appkey 1/1/0 |
+| `join.inc` | the table's urls, the host slot, the game's appkey |
+| `strings.inc` | every word on screen |
 
-## Known limitations
+The console has 1K of RAM. A page of eight entries and the joined table's two urls are all
+that is copied out of the cartridge's reply window. The assembler fails if the RAM map grows
+into the stack.
 
-- bin=1 only: the `bin=2` chat-room URL is not fetched, and there is no QR
-  screen yet. The fetch design takes the 215-byte stride unchanged when that
-  lands.
-- The list is live and the boot path re-fetches by offset, so a room that
-  moves between the page fetch and the boot fetch can boot a neighbor; the
-  `game_type != 0` check is the only guard. Window is seconds.
-- Booting reclaims host slot 8 every time, overwriting whatever was there
-  (intv's documented policy — leftover slots can hold garbage that fools a
-  match check).
-- Paging past ~10 pages deep stops pushing (the page stack is 10 entries).
-- After booting a game, only a power cycle returns to the Lobby.
+## Build
+
+    make            # build/lobby.rom: 32768 bytes, claim stamped, checked
+
+Needs zmac 1.3 (`ZMAC=`, else `zmac` on PATH, else `~/Workspace/zmac-1.3/zmac`), python3 and
+xxd. defoogi 1.4.9 has them all.
+
+For another lobby server:
+
+    make LOBBY_URL='N:http://127.0.0.1:8096/games' QA_URL='N:http://127.0.0.1:8098/games'
+
+`BARTEST=1` makes a join run the progress bar without a mount. Never ship a test build.
+
+## Test in MAME
+
+Needs a MAME with the cartridge device applied (fujinet-firmware's
+`pico/coleco/emu/apply.sh`) and a fujinet-pc listening for BoIP.
+
+    make run FUJINET_TCP=127.0.0.1:9995
+    make drive FUJINET_TCP=... STEPS='t:PRESS FIRE;k:fire;t:SELECT A GAME.;d;q'
+
+`emu/drive.lua` lists the step language. Run `../server` with tables for platform `coleco`; a
+client url of `tnfs://SD/game.rom` boots from the fujinet-pc's own SD folder.
+
+## Notes
+
+- Joining overwrites host slot 8 and device slot 1 on the FujiNet, and writes the table's
+  server to appkey 1/1/*game type*, where the game looks for it.
+- After a game boots, only a power cycle brings CONFIG back.
+- No chat QR code yet.

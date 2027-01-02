@@ -55,7 +55,6 @@ jobs:
       fail-fast: false
       matrix:
         target:
-          - coleco
           - intv
 
     continue-on-error: true
@@ -69,6 +68,29 @@ jobs:
       - name: Build
         working-directory: ${{ matrix.target }}
         run: make
+
+  # The ColecoVision lobby: Z80 assembly, zmac, which defoogi has since 1.4.9.
+  coleco:
+    name: extra (coleco)
+    runs-on: ubuntu-latest
+
+    continue-on-error: true
+
+    container:
+      image: fozztexx/defoogi:1.4.9
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        working-directory: coleco
+        run: make
+
+      - name: Upload artifact for coleco
+        uses: actions/upload-artifact@v4
+        with:
+          name: coleco
+          path: coleco/build/lobby.rom
 
   o2:
     name: extra (o2)
