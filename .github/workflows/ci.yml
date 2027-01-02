@@ -8,44 +8,6 @@ on:
   workflow_dispatch:
 
 jobs:
-  clients:
-    name: clients (${{ matrix.platform }})
-    runs-on: ubuntu-latest
-
-    strategy:
-      fail-fast: false
-      matrix:
-        platform:
-          - adam
-          - apple2
-          - atari
-          - atari5200
-          - c64
-          - coco
-          - model2
-          - msdos
-          - msxrom
-          - pmd85
-          - zxspectrum
-
-    continue-on-error: true
-
-    container:
-      image: fozztexx/defoogi:1.4.7
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Build
-        working-directory: clients
-        run: make ${{ matrix.platform }}/r2r
-
-      - name: Upload artifact for ${{ matrix.platform }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.platform }}
-          path: clients/r2r/${{ matrix.platform }}/**
-
   # Trees outside clients/, built for visibility.
   extra:
     name: extra (${{ matrix.target }})
@@ -60,14 +22,14 @@ jobs:
     continue-on-error: true
 
     container:
-      image: fozztexx/defoogi:1.4.7
+      image: fozztexx/defoogi:1.4.9
 
     steps:
       - uses: actions/checkout@v4
 
       - name: Build
         working-directory: ${{ matrix.target }}
-        run: make
+        run: make LIBDIR=/usr/local/share/intybasic/
 
   # The ColecoVision lobby: Z80 assembly, zmac, which defoogi has since 1.4.9.
   coleco:
