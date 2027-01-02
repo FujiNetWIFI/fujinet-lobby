@@ -70,7 +70,22 @@ static bool netraw_status(unsigned int *avail)
     return false;
 }
 
-bool netraw_lobby_open(unsigned int offset, unsigned char pagesize)
+/* Poll until `want` bytes are waiting. Gives up after a second and leaves the
+ * read to come back short. */
+static void wait_for(unsigned int want)
+{
+    unsigned int avail;
+    unsigned char poll;
+
+    for (poll = 0; poll < 60; poll++) {
+        netraw_status(&avail);
+        if (avail >= want)
+            break;
+        wait_frames(1);
+    }
+}
+
+bool netraw_lobby_open(unsigned char what, unsigned int offset)
 {
     unsigned int prev, avail;
     unsigned char poll;
@@ -78,10 +93,22 @@ bool netraw_lobby_open(unsigned int offset, unsigned char pagesize)
     fnraw_begin(FUJI_DEVICEID_NETWORK, NETCMD_OPEN);
     fnraw_param8(OPEN_MODE_HTTP_GET_H, 1);
     fnraw_param8(OPEN_TRANS_NONE, 2);
-    fnraw_tx_str(LOBBY_URL_BASE);
-    tx_dec(pagesize);
-    fnraw_tx_str("&offset=");
-    tx_dec(offset);
+    fnraw_tx_str(qa_mode ? QA_URL : LOBBY_URL);
+    if (what != NET_GAMES) {
+        fn_tx('/');
+        tx_dec(game_type);
+    }
+    if (what == NET_JOIN) {
+        fn_tx('/');
+        tx_dec(table_id);
+    }
+    fnraw_tx_str("?bin=1&platform=nes");
+    if (what != NET_JOIN) {
+        fnraw_tx_str("&pagesize=");
+        tx_dec(FETCH_ENTRIES);
+        fnraw_tx_str("&offset=");
+        tx_dec(offset);
+    }
     if (!finish_slow()) {
         netraw_err = FN_ERRCODE != FN_OK ? FN_ERRCODE : FN_REPLYCMD;
         netraw_fault = true;
@@ -107,6 +134,7 @@ bool netraw_lobby_open(unsigned int offset, unsigned char pagesize)
 
 unsigned int netraw_read(unsigned int want)
 {
+    wait_for(want);
     fnraw_begin(FUJI_DEVICEID_NETWORK, NETCMD_READ);
     fnraw_param16(want, 1);
     if (!fnraw_finish())

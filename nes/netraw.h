@@ -3,7 +3,7 @@
  *
  * fujinet-lib's own network path copies every read into a caller buffer and
  * builds the URL in another. Neither is needed: the URL streams into the TX
- * page from ROM literals, and each record is picked out of the window field
+ * page from ROM literals, and the records are picked out of the window field
  * by field (st_list.c). The transactions are the same byte-for-byte as
  * intv/fujinet.bas's proven net_open/net_status/net_read/net_close shapes.
  */
@@ -13,11 +13,18 @@
 
 #include <stdbool.h>
 
-/* OPEN the lobby endpoint for HTTP GET with the given paging, then
- * settle-poll STATUS until the byte count holds still (a cold HTTP fetch
- * trickles in). The URL is streamed into the TX page from ROM literals --
- * no RAM buffer. False on open/status failure (an empty page 404s here). */
-bool netraw_lobby_open(unsigned int offset, unsigned char pagesize);
+/* What to ask the lobby for. */
+enum {
+  NET_GAMES = 0,                /* the games, from entry `offset` */
+  NET_TABLES,                   /* game_type's tables, from entry `offset` */
+  NET_JOIN                      /* the urls of game_type's table table_id */
+};
+
+/* OPEN the lobby (qa_mode picks which) for HTTP GET, then settle-poll STATUS
+ * until the byte count holds still (a cold HTTP fetch trickles in). The URL
+ * is streamed into the TX page from ROM literals -- no RAM buffer. False on
+ * open/status failure (an empty page 404s here); close it either way. */
+bool netraw_lobby_open(unsigned char what, unsigned int offset);
 
 /* Why the last netraw_lobby_open() returned false. An empty page arrives as
  * an HTTP 404, which the network device reports as NET_ERR_NOT_FOUND; that
@@ -29,10 +36,9 @@ bool netraw_lobby_open(unsigned int offset, unsigned char pagesize);
 extern bool netraw_fault;
 extern unsigned char netraw_err;
 
-/* READ `want` bytes; the data sits at FN_REPLY until the next committed
- * transaction repaints it. Returns the byte count actually read (0 on
- * failure); a short count means the reply ran out -- a partial record cannot
- * be rejoined across window repaints, so callers truncate there. */
+/* READ `want` bytes, once that many have arrived; the data sits at FN_REPLY
+ * until the next committed transaction repaints it. Returns the byte count
+ * actually read (0 on failure); a short count means the reply ran out. */
 unsigned int netraw_read(unsigned int want);
 
 void netraw_close(void);        /* best effort */

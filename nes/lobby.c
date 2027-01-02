@@ -1,8 +1,8 @@
 /* lobby.c -- FujiNet Game Lobby for the NES: entry point, the state
  * dispatcher, and the drawing helpers every screen shares.
  *
- * A standalone port in the shape of ../coleco/: resolve a username, show the
- * lobby's paged server list, boot the chosen room's game client. Two NES
+ * A standalone port in the shape of ../coleco/: resolve a username, list the
+ * lobby's games and then a game's tables, boot the chosen table's client. Two NES
  * clients set its look:
  *
  *   - fujinet-config nes/ gives it the Family BASIC skin -- the light-blue
@@ -24,8 +24,12 @@
 
 unsigned char state;
 
-unsigned char cur;
-unsigned char nrows;
+bool qa_mode;
+bool in_game;
+unsigned char game_type;
+char game_name[GAME_FIELD];
+unsigned char table_id;
+char table_name[TABLE_FIELD];
 
 char username[NAME_MAX + 1];
 
@@ -87,7 +91,7 @@ static void edge_text(unsigned char col, unsigned char row, const char *str)
 void draw_frame(void)
 {
     disp_frame(NULL);
-    edge_text(IN_L, FRAME_T, "FUJINET LOBBY");
+    edge_text(IN_L, FRAME_T, qa_mode ? "QA LOBBY" : "FUJINET LOBBY");
     if (username[0] != 0)
         edge_text((unsigned char)(IN_R - 1 - strlen(username)), FRAME_T,
                   username);
@@ -96,7 +100,8 @@ void draw_frame(void)
     rule(RULE3_ROW);
 }
 
-/* " (A)JOIN (B)NAME <>PAGE ", the pad's own buttons standing in for
+/* " (A)VIEW (B)NAME <>PAGE " over the games, " (A)JOIN (B)BACK <>PAGE " over
+ * a game's tables: the pad's own buttons standing in for
  * CONFIG's "A--" -- gcal's legend, in the Family BASIC frame. */
 void draw_legend(void)
 {
@@ -104,10 +109,10 @@ void draw_legend(void)
 
     disp_char(col++, LEGEND_ROW, ' ');
     disp_tile(col++, LEGEND_ROW, T_BTN_A);
-    disp_at(col, LEGEND_ROW, "JOIN ");
+    disp_at(col, LEGEND_ROW, in_game ? "JOIN " : "VIEW ");
     col += 5;
     disp_tile(col++, LEGEND_ROW, T_BTN_B);
-    disp_at(col, LEGEND_ROW, "NAME ");
+    disp_at(col, LEGEND_ROW, in_game ? "BACK " : "NAME ");
     col += 5;
     disp_tile(col++, LEGEND_ROW, T_PAD_L);
     disp_tile(col++, LEGEND_ROW, T_PAD_R);

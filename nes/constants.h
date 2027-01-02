@@ -6,13 +6,11 @@
  * to the ColecoVision this is ported from (../coleco), so one rule there is
  * relaxed and the rest are kept:
  *
- *   - A page's rooms ARE copied to WRAM as they are drawn (st_list.c's
- *     `rooms`), bounded at LIST_ROWS entries of fixed width. That is what
- *     lets the detail panel follow the selection bar, and lets a join act on
- *     the room it showed instead of re-fetching it.
- *   - Reads still come one 189-byte record at a time through the
- *     cartridge's 1K reply window at $5000; a whole page (3 + 16 x 189
- *     bytes) does not fit in one reply.
+ *   - A page's entries ARE copied to WRAM (st_list.c's `entries`), bounded at
+ *     LIST_ROWS of fixed width, so the bar can move and the panel follow it
+ *     without asking the server again.
+ *   - A whole page fits one read of the cartridge's 1K reply window at $5000:
+ *     16 tables are 576 bytes.
  *   - The reply window is only repainted by committing a transaction, so
  *     nothing reads a record out of it after a later transaction.
  *   - No arrays as locals beyond a few bytes, no printf family.
@@ -33,14 +31,17 @@ enum {
  * Laid out the way the Google Calendar NES client lays out its screens:
  *
  *   row 2      the frame's top edge: "FUJINET LOBBY" left, username right
- *   row 3      column labels and the page counter
+ *   row 3      "GAME", or the name of the game whose tables are listed
  *   row 4      rule
- *   rows 5-19  game headers and their room rows; the bar is on a room
+ *   rows 5-19  the games, or one game's tables
  *   row 20     rule
- *   rows 21-22 the selected room, spelled out
+ *   rows 21-22 the selected name, spelled out
  *   row 23     rule
  *   row 24     status
  *   row 25     the frame's bottom edge, with the button legend set into it
+ *
+ * Arrows in the frame's right side, at the first and last list rows, say
+ * there are more entries above or below.
  */
 #define LABEL_ROW     3
 #define RULE1_ROW     4
@@ -53,11 +54,9 @@ enum {
 #define STATUS_ROW    24
 #define LEGEND_ROW    25        /* = FRAME_B */
 
-#define GAME_COL      2         /* header text, col 2..17 */
-#define GAME_LEN      16
-#define ROOM_COL      3         /* room name, col 3..23; players end col 29 */
-#define ROOM_LEN      21
-#define PLAYERS_END   29
+#define GAME_COL      2         /* a game's name */
+#define TABLE_COL     3         /* a table's, indented under its game */
+#define COUNT_END     29        /* the players, right-aligned to here */
 
 /* Tiles this client adds below $20 (font.txt). */
 #define T_RULE        0x19
@@ -67,32 +66,37 @@ enum {
 #define T_BTN_B       0x09
 #define T_PAD_L       0x0B
 #define T_PAD_R       0x0C
+#define T_MORE_UP     0x1A
+#define T_MORE_DOWN   0x1B
 
-/* The lobby wire format, bin=1 (clients/src/main.c's ServerDetails, packed).
- * Reply: 3-byte header {server_count, reserved, reserved}, then server_count
- * 189-byte records. Frozen forever on the server side (server/model.go). */
-#define REC_GAMETYPE   0        /*   1  appkey key_id for the URL handoff */
-#define REC_GAME       1        /*  17  group header text */
-#define REC_SERVER     18       /*  33  the selectable room row */
-#define REC_SERVERURL  51       /*  65  written to appkey[game_type] */
-#define REC_CLIENTURL  116      /*  65  TNFS host+path to mount and boot */
-#define REC_REGION     181      /*   3  shown in the panel */
-#define REC_ONLINE     184      /*   1  unused */
-#define REC_PLAYERS    185      /*   1 */
-#define REC_MAXPLAYERS 186      /*   1 */
-#define REC_PINGAGE    187      /*   2  unused */
-#define REC_STRIDE     189
+/* The lobby's binary replies (server/README.md), bin=1, as read by
+ * clients/src/main.c:
+ *   /games              3-byte header {count, reserved, reserved}, then games
+ *   /games/{type}       the same header, then tables
+ *   /games/{type}/{id}  the table's two urls, no header */
+#define LIST_HEADER    3
+
+#define GAME_TYPE      0        /*   1  appkey key_id for the URL handoff */
+#define GAME_NAME      1        /*  17 */
+#define GAME_PLAYERS   18       /*   1  players online */
+#define GAME_STRIDE    19
+
+#define TABLE_ID       0        /*   1 */
+#define TABLE_NAME     1        /*  33 */
+#define TABLE_SEATS    34       /*   1 */
+#define TABLE_PLAYERS  35       /*   1 */
+#define TABLE_STRIDE   36
+
+#define JOIN_SERVER    0        /*  65  written to appkey[game_type] */
+#define JOIN_CLIENT    65       /*  65  TNFS host+path to mount and boot */
+#define JOIN_SIZE      130
 
 #define GAME_FIELD     17
-#define SERVER_FIELD   33
+#define TABLE_FIELD    33
 #define URL_FIELD      65
-#define REGION_FIELD   3
 
-/* Records asked for per page. Sixteen can never all draw in 15 rows (16
- * records need at least 17 once one header is paid for), which is what makes
- * "drawn < count" a reliable more-pages signal alongside a full reply. */
-#define PAGESIZE      16
-#define PSTK_MAX      10        /* page-start stack depth, same as intv */
+/* One more than is drawn: a sixteenth entry only says there is a next page. */
+#define FETCH_ENTRIES (LIST_ROWS + 1)
 
 /* Username appkey: creator=1/app=1/key=0, the slot every FujiNet client
  * shares. The booted game's server URL goes to key = game_type. */
@@ -115,13 +119,14 @@ enum {
  * be the one that surfaces. */
 #define NET_TIMEOUT   95
 
-/* The endpoint, minus the two paging numbers netraw streams in per fetch.
- * Overridable for testing -- LOBBY_URL='N:http://127.0.0.1:8080/view' in
- * make's environment lands here through the generated build/lobby_url.h. */
+/* The normal and QA lobbies. Overridable for testing -- LOBBY_URL= and QA_URL=
+ * on make's command line land here through the generated build/lobby_url.h. */
 #include "lobby_url.h"
-#ifndef LOBBY_URL_BASE
-#define LOBBY_URL_BASE \
-  "N:https://lobby.fujinet.online/view?bin=1&platform=nes&pagesize="
+#ifndef LOBBY_URL
+#define LOBBY_URL "N:https://lobby.fujinet.online/games"
+#endif
+#ifndef QA_URL
+#define QA_URL "N:https://qalobby.fujinet.online/games"
 #endif
 
 #endif /* CONSTANTS_H */

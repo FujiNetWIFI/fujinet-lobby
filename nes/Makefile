@@ -19,7 +19,8 @@
 #   FNLIB      fujinet-lib-experimental       (default ~/Workspace/fujinet-lib-experimental)
 #   PICO_NES   the cartridge bring-up tree    (default ~/Workspace/fn-nes/pico/nes)
 #   LOBBY_URL  endpoint override for testing, e.g.
-#              make LOBBY_URL='N:http://127.0.0.1:8080/view'
+#              make LOBBY_URL='N:http://127.0.0.1:8080/games'
+#   QA_URL     the same for the QA lobby
 
 FNLIB    ?= $(HOME)/Workspace/fujinet-lib-experimental
 PICO_NES ?= $(HOME)/Workspace/fn-nes/pico/nes
@@ -45,10 +46,12 @@ LDFLAGS = -t nes -C $(NES_CFG) -m build/lobby.map
 # force a rebuild. A plain `make` reverts the build to the production
 # endpoint.
 URL_H = build/lobby_url.h
+URL_CONTENT = '/* unset: the production endpoints in constants.h */'
 ifdef LOBBY_URL
-URL_CONTENT = \#define LOBBY_URL_BASE "$(LOBBY_URL)?bin=1&platform=nes&pagesize="
-else
-URL_CONTENT = /* production endpoint -- the default in constants.h */
+URL_CONTENT += '\#define LOBBY_URL "$(LOBBY_URL)"'
+endif
+ifdef QA_URL
+URL_CONTENT += '\#define QA_URL "$(QA_URL)"'
 endif
 
 all: build/lobby.nes
@@ -59,7 +62,7 @@ $(FNLIB_LIB):
 	$(MAKE) -C $(FNLIB) nes
 
 $(URL_H): FORCE | build
-	@printf '%s\n' '$(URL_CONTENT)' > $@.tmp
+	@printf '%s\n' $(URL_CONTENT) > $@.tmp
 	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@
 
 build/%.o: %.c $(wildcard *.h) $(URL_H) | build

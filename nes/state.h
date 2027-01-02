@@ -1,11 +1,10 @@
 /* state.h -- the shared globals and the seams between the screen modules.
  *
  * One invariant to keep when adding code: the reply window at $5000 is only
- * repainted by committing a transaction. A record is read out of it once,
- * into st_list.c's room cache, before the next READ; everything after that
- * -- the panel, the join -- works from the cache. fn_edit() runs no
- * transactions, which is what makes "resolve, edit, write back" safe in
- * st_name.c.
+ * repainted by committing a transaction. A page is copied out of it once,
+ * into st_list.c's entries; everything after that -- the bar, the panel --
+ * works from the copy. fn_edit() runs no transactions, which is what makes
+ * "resolve, edit, write back" safe in st_name.c.
  */
 
 #ifndef STATE_H
@@ -19,23 +18,14 @@
 
 #include "constants.h"
 
-/* One drawn room, as much of its record as the panel and the join need. */
-typedef struct {
-    unsigned char game_type;
-    unsigned char players;
-    unsigned char max_players;
-    char game[GAME_FIELD];
-    char server[SERVER_FIELD];
-    char region[REGION_FIELD];
-    char server_url[URL_FIELD];
-    char client_url[URL_FIELD];
-} Room;
-
 extern unsigned char state;
 
-extern unsigned char cur;        /* selection index within the drawn page */
-extern unsigned char nrows;      /* room rows the current page actually drew */
-extern Room rooms[LIST_ROWS];    /* those rooms, in draw order */
+extern bool qa_mode;                /* the QA lobby rather than the normal one */
+extern bool in_game;                /* listing one game's tables, not the games */
+extern unsigned char game_type;     /* that game's appkey */
+extern char game_name[GAME_FIELD];
+extern unsigned char table_id;      /* the table to join, for st_boot() */
+extern char table_name[TABLE_FIELD];
 
 extern char username[NAME_MAX + 1];
 
@@ -50,7 +40,7 @@ void wait_frames(unsigned char count);      /* count vblanks, input ignored */
 /* One screen per state; each draws itself, runs its own event loop, and
  * returns once it has set `state` to something else. */
 void st_list(void);
-void st_boot(void);                         /* boots rooms[cur]; returns only
+void st_boot(void);                         /* joins table_id; returns only
                                                on failure, with the state
                                                set back to ST_LIST */
 

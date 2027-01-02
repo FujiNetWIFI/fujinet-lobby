@@ -1,13 +1,12 @@
-/* st_boot.c -- boot the selected room's game client.
+/* st_boot.c -- join the chosen table: boot its game client.
  *
  * The join is ../coleco/st_boot.c's, in clients/src/main.c's mount() order:
  * claim the LAST host slot and always overwrite it fresh (the other seven
  * accumulate whatever other clients left behind, so a "does it already
  * match" check can be fooled by leftover garbage -- intv/st_boot.bas's
- * documented policy), mount it, hand the room's server URL to the game
+ * documented policy), mount it, hand the table's server URL to the game
  * through appkey[game_type], stage the full path, and mount the image. The
- * room comes from st_list.c's cache, so unlike the ColecoVision there is no
- * re-fetch first.
+ * lists carry no urls, so the table's are fetched first.
  *
  * The wait is fujinet-config nes/st_boot.c's LOADING screen: what is being
  * loaded and from where, a bar the cartridge's own progress fills, and the
@@ -23,11 +22,12 @@
 #include "fujidisp.h"
 #include "fujiin.h"
 #include "fujiraw.h"
+#include "netraw.h"
 #include "sfx.h"
 #include "state.h"
 
 #define GAME_ROW   5
-#define ROOM_ROW   6
+#define TABLE_ROW  6
 #define HOST_ROW   8
 #define PATH_ROW   9
 #define BAR_BOX_T  12
@@ -46,9 +46,10 @@
 /* How long a failure stays up before the list comes back. */
 #define FAIL_FRAMES  150
 
-/* The client URL, split in place: host NUL-terminated at `slash`, which is
- * then put back so the path keeps its leading '/'. */
-static char boot_copy[URL_FIELD];
+/* The table's urls. client_url is split in place: host NUL-terminated at
+ * `slash`, which is then put back so the path keeps its leading '/'. */
+static char server_url[URL_FIELD];
+static char client_url[URL_FIELD];
 
 /* ---- the LOADING screen (fujinet-config nes/st_boot.c) ------------------ */
 
@@ -107,11 +108,11 @@ static void clipped(unsigned char col, unsigned char row, const char *str)
         disp_char((unsigned char)(col + idx), row, str[idx]);
 }
 
-static void boot_screen(const Room *room, const char *host, const char *path)
+static void boot_screen(const char *host, const char *path)
 {
     disp_frame("LOADING");
-    clipped(IN_L, GAME_ROW, room->game);
-    clipped(IN_L + 1, ROOM_ROW, room->server);
+    clipped(IN_L, GAME_ROW, game_name);
+    clipped(IN_L + 1, TABLE_ROW, table_name);
     disp_at(IN_L, HOST_ROW, "FROM");
     clipped(IN_L + 5, HOST_ROW, host);
     clipped(IN_L + 5, PATH_ROW, path);
@@ -197,34 +198,62 @@ static void refuse(const char *why)
     wait_frames(FAIL_FRAMES);
 }
 
+static void copy_url(char *dst, unsigned char off)
+{
+    volatile unsigned char *src = FN_REPLY + off;
+    unsigned char idx;
+
+    for (idx = 0; idx < URL_FIELD - 1; idx++)
+        dst[idx] = (char)src[idx];
+    dst[URL_FIELD - 1] = 0;
+}
+
+/* Fetch table_id's urls, or say why not. */
+static bool get_urls(void)
+{
+    bool opened, got = false;
+
+    status_line("GETTING TABLE...");
+    opened = netraw_lobby_open(NET_JOIN, 0);
+    if (opened && netraw_read(JOIN_SIZE) >= JOIN_SIZE) {
+        copy_url(server_url, JOIN_SERVER);
+        copy_url(client_url, JOIN_CLIENT);
+        got = true;
+    }
+    netraw_close();
+    if (got)
+        return true;
+    if (!opened && netraw_fault) {
+        fail_code("NET", netraw_err);
+        wait_frames(FAIL_FRAMES);
+    } else {
+        refuse("?TABLE IS GONE");
+    }
+    return false;
+}
+
 void st_boot(void)
 {
-    const Room *room = &rooms[cur];
     unsigned char idx, host_start, slash;
 
     state = ST_LIST;            /* every failure path resumes the list */
 
-    /* A record with game_type 0 has nothing valid to hand off via appkey --
-     * refuse to boot it, same as main.c's mount(). */
-    if (room->game_type == 0) {
-        refuse("?NOT A GAME ROOM");
+    if (!get_urls())
         return;
-    }
 
     /* Strip a leading scheme ("tnfs://", ...) if present -- assume TNFS
      * otherwise -- then split host from path at the first '/'. */
-    strcpy(boot_copy, room->client_url);
     host_start = 0;
-    for (idx = 0; boot_copy[idx] != 0; idx++) {
-        if (boot_copy[idx] == ':' && boot_copy[idx + 1] == '/'
-            && boot_copy[idx + 2] == '/') {
+    for (idx = 0; client_url[idx] != 0; idx++) {
+        if (client_url[idx] == ':' && client_url[idx + 1] == '/'
+            && client_url[idx + 2] == '/') {
             host_start = (unsigned char)(idx + 3);
             break;
         }
     }
     slash = 0xFF;
-    for (idx = host_start; boot_copy[idx] != 0; idx++) {
-        if (boot_copy[idx] == '/') {
+    for (idx = host_start; client_url[idx] != 0; idx++) {
+        if (client_url[idx] == '/') {
             slash = idx;
             break;
         }
@@ -233,17 +262,17 @@ void st_boot(void)
         refuse("?BAD CLIENT URL");
         return;
     }
-    boot_copy[slash] = 0;       /* NUL-terminate the host in place */
+    client_url[slash] = 0;       /* NUL-terminate the host in place */
 
-    boot_screen(room, boot_copy + host_start, boot_copy + slash + 1);
+    boot_screen(client_url + host_start, client_url + slash + 1);
 
     status_line("SETTING HOST...");
-    if (!fnraw_write_host_slot(HOST_SLOTS - 1, boot_copy + host_start)) {
+    if (!fnraw_write_host_slot(HOST_SLOTS - 1, client_url + host_start)) {
         fail("HOSTS");
         wait_frames(FAIL_FRAMES);
         return;
     }
-    boot_copy[slash] = '/';     /* the path keeps its leading '/' */
+    client_url[slash] = '/';     /* the path keeps its leading '/' */
 
     status_line("MOUNTING HOST...");
     if (!fuji_mount_host_slot(HOST_SLOTS - 1)) {
@@ -256,14 +285,14 @@ void st_boot(void)
      * server to connect to. Failure is tolerated -- boot anyway, matching
      * intv. Before the mount: nothing after MOUNT_IMAGE runs on this side
      * but the progress loop. */
-    if (fnraw_appkey_open(room->game_type, 1)) {
-        fnraw_appkey_write(room->server_url);
+    if (fnraw_appkey_open(game_type, 1)) {
+        fnraw_appkey_write(server_url);
         fnraw_appkey_close();
     }
 
     status_line("SETTING PATH...");
     if (!fnraw_set_device_path(DEVICE_SLOT, HOST_SLOTS - 1, MODE_READ,
-                               boot_copy + slash)) {
+                               client_url + slash)) {
         fail("PATH");
         wait_frames(FAIL_FRAMES);
         return;
