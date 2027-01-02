@@ -25,10 +25,6 @@
 #include <fujinet-atari5200.h>
 #endif
 
-#ifdef __ATARI7800__
-#include <fujinet-atari7800.h>
-#endif
-
 #include "platform.h"
 #include "io.h"
 
@@ -89,20 +85,6 @@ DeviceSlot device_slots[FUJI_DEVICE_SLOT_COUNT];
   #define NO_CONFIG_BOOT
   #undef COLD_BOOT
   #define COLD_BOOT fuji_a5200_config()
-#endif
-
-#ifdef __ATARI7800__
-  #define PLATFORM "atari7800"
-  #define ACTION_VERB ", press"
-  #define BOOT_KEY "FIRE"
-  #define BOOT_WORD "play"
-  #undef BACK_KEY
-  #define BACK_KEY "RESET"
-  #define CONTINUE_KEY "FIRE"
-  // Leave through the cartridge: it swaps CONFIG back in
-  #define NO_CONFIG_BOOT
-  #undef COLD_BOOT
-  #define COLD_BOOT fuji_a7800_config()
 #endif
 
 #ifdef __APPLE2__
@@ -315,8 +297,8 @@ DeviceSlot device_slots[FUJI_DEVICE_SLOT_COUNT];
 #define cputcxy(x,y,c) do { gotoxy(x,y); cputc(c); } while (0)
 #define cclearxy(x,y,c) do { gotoxy(x,y); cclear(c); } while (0)
 
-// The 7800, MSX and Spectrum give each kind of text its own colour (<platform>/conio.c)
-#if defined(__ATARI7800__) || defined(__MSX__) || defined(__SPECTRUM__)
+// The MSX and Spectrum give each kind of text its own colour (<platform>/conio.c)
+#if defined(__MSX__) || defined(__SPECTRUM__)
   #define ROLE(r) textcolor(r)
 #else
   #define ROLE(r)
@@ -325,8 +307,6 @@ DeviceSlot device_slots[FUJI_DEVICE_SLOT_COUNT];
 // CONFIG draws the Adam's title row white on dark blue over black-on-white content
 #ifdef __ADAM__
   #define TITLE_COLOR(on) adam_set_normal((on) ? WHITE : BLACK, (on) ? BLUE : WHITE)
-#elif defined(__ATARI7800__)
-  #define TITLE_COLOR(on) ROLE((on) ? R_TITLE : R_TEXT)
 #else
   #define TITLE_COLOR(on)
 #endif
@@ -475,7 +455,7 @@ void banner(void) {
 
 #if defined(BUILD_MSDOS)
   draw_box(0, 0, SCREEN_WIDTH, BOTTOM_PANEL_Y);
-#elif defined(__ADAM__) || defined(__ATARI7800__)
+#elif defined(__ADAM__)
   TITLE_COLOR(1);
   cclearxy(0,0,SCREEN_WIDTH);
 #elif defined(FRAMED)
@@ -705,15 +685,6 @@ void display_list(int8_t old_selected) {
   revers(1); cputs("0"); revers(0);
   cputs(" QA  ");
   revers(1); cputs("PAUSE"); revers(0);
-  cputs(" name");
-#elif defined(__ATARI7800__)
-  // The console switches are what event_loop() sees as R, Q and C
-  gotoxy(FOOTER_X,screen_height-1);
-  revers(1); cputs("PAUSE"); revers(0);
-  cputs(" refresh  ");
-  revers(1); cputs("SEL+PAUSE"); revers(0);
-  cputs(" QA  ");
-  revers(1); cputs("SELECT"); revers(0);
   cputs(" name");
 #else
   gotoxy(FOOTER_X,screen_height-1);
