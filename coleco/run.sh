@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# run.sh -- build, install into the pico bring-up tree, and run in MAME
-# through that tree's own run.sh (which needs a MAME with emu/apply.sh run
-# against it for -cartslot fujinet).
+# run.sh -- build the lobby and run it in MAME, windowed, against a fujinet-pc.
 #
-#   ./run.sh                              interactive
-#   ./run.sh --headless "FUJINET LOBBY"   headless, PASS/FAIL on a string
-#   ./run.sh --drive                      headless, drive the controller
+#   FUJINET_TCP=host:port   the fujinet-pc's BoIP listener (default
+#                           127.0.0.1:9995)
+#   MAME_DIR=path           a MAME with the fujinet cartridge device applied
+#                           (fujinet-firmware/pico/coleco/emu/apply.sh)
 #
-# Env: PICO_COLECO (default ~/Workspace/fujinet-firmware/pico/coleco), plus
-# everything the bring-up's run.sh honors: MAME_DIR, SCREEN_EXPECT, SCREEN_AT,
-# SCREEN_RESET_AT, DRIVE_SCRIPT, FUJINET_DEBUG... and this Makefile's
-# LOBBY_URL for pointing the build at a local lobby server.
+# The controller is MAME's: the keypad is the PC numpad (* is numpad +,
+# # numpad -), the stick the arrow keys, the two buttons as MAME maps them.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PICO_COLECO=${PICO_COLECO:-$HOME/Workspace/fujinet-firmware/pico/coleco}
-
+MAME_DIR=${MAME_DIR:-$HOME/Workspace/mame}
 make
-cp build/lobby.rom "$PICO_COLECO/build/lobby.bin"
-exec "$PICO_COLECO/run.sh" lobby "$@"
+export FUJINET_TCP=${FUJINET_TCP:-127.0.0.1:9995}
+
+# MAME runs from its own tree.
+cd "$MAME_DIR"
+exec ./mame coleco -cartslot fujinet -cart "$OLDPWD/build/lobby.rom" \
+    -window -nomax "$@"
